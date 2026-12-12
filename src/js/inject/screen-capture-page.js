@@ -1,108 +1,75 @@
+if (!window.__extractColorsScreenCaptureLoaded) {
+  window.__extractColorsScreenCaptureLoaded = true;
 
-if (!window['screenCaptureLoaded']) {
-
-  const SCREEN_CAPTURE_DELAY = 500;
+  const SCREEN_CAPTURE_DELAY = 350;
   const MSG_TYPE_CAPTURE = 'capture';
-  const MSG_TYPE_LOGGING = 'logging';
   const MSG_TYPE_SCROLLPAGE = 'scrollPage';
 
-  const scrollYSource = window;
-  let elementWithScrollToFn = document.documentElement;
-
-
-
+  let scrollTarget = document.documentElement;
 
   function scrollToXY(x, y) {
     window.scrollTo(x, y);
-    elementWithScrollToFn.scrollTo(x, y);
+    if (scrollTarget && scrollTarget !== document.documentElement) {
+      scrollTarget.scrollTo(x, y);
+    }
   }
 
-
-
-  function getScrollPosition(windowProperty, elementProperty) {
-    if (window[windowProperty] > 0) {
-      return window[windowProperty];
+  function getScrollY() {
+    if (window.scrollY > 0) {
+      return window.scrollY;
     }
-    for (const ele of [elementWithScrollToFn, scrollYSource]) {
-      if (elementProperty in ele) {
-        const position = ele[elementProperty];
-        if (position !== undefined && position !== null) {
-          return position;
+    return scrollTarget?.scrollTop ?? document.documentElement.scrollTop ?? 0;
+  }
+
+  function getScrollX() {
+    if (window.scrollX > 0) {
+      return window.scrollX;
+    }
+    return scrollTarget?.scrollLeft ?? document.documentElement.scrollLeft ?? 0;
+  }
+
+  function findScrollableContainer() {
+    // Prefer standard document scrolling when the document itself scrolls
+    if (document.documentElement.scrollHeight > window.innerHeight + 10) {
+      return document.documentElement;
+    }
+
+    // Fallback for SPA layouts that scroll inside a single wrapper container
+    let best = document.documentElement;
+    let bestHeight = document.documentElement.scrollHeight;
+    const candidates = document.querySelectorAll('main, [role="main"], #app, #root, body > div');
+    for (const el of candidates) {
+      if (el.scrollHeight > bestHeight) {
+        const overflowY = getComputedStyle(el).overflowY;
+        if (overflowY === 'auto' || overflowY === 'scroll') {
+          bestHeight = el.scrollHeight;
+          best = el;
         }
       }
     }
-    return scrollYSource[windowProperty];
+    return best;
   }
-
-
-  function getScrollY() {
-    return getScrollPosition('scrollY', 'scrollTop');
-  }
-
-
-  function getScrollX() {
-    return getScrollPosition('scrollX', 'scrollLeft');
-  }
-
-  function findHighestElement() {
-    let largestElement = document.documentElement;
-    let largestHeight = document.documentElement.clientHeight;
-
-    document.querySelectorAll('*').forEach(element => {
-      const { offsetHeight } = element;
-      if (offsetHeight > largestHeight) {
-        largestHeight = offsetHeight;
-        largestElement = element;
-      }
-    });
-
-    return largestElement;
-  }
-
-
-  function onMessage(message, sender, callback) {
-    if (message.messageType === MSG_TYPE_SCROLLPAGE) {
-      takeFullPageScreenshot(callback);
-      return true;
-    }
-    if (message.messageType === MSG_TYPE_LOGGING) {
-      console.log('popup> ', message.data);
-      return true;
-    }
-    return false;
-  }
-
-
 
   function findMax(nums) {
-    return Math.max(...nums.filter(Boolean));
+    return Math.max(0, ...nums.filter((n) => Number.isFinite(n) && n > 0));
   }
 
-
-  /**
-   * Returns an array of dimensions based on the given dimension parameter.
-   *
-   * @param {string} dimension - The dimension ("Width" or "Height") to retrieve the dimensions for.
-   */
   function getDimensions(dimension) {
     const body = document.body;
     return [
-      document.documentElement['client' + dimension],
-      body ? body['scroll' + dimension] : 0,
-      document.documentElement['scroll' + dimension],
-      body ? body['offset' + dimension] : 0,
-      document.documentElement['offset' + dimension]
+      document.documentElement[`client${dimension}`],
+      body ? body[`scroll${dimension}`] : 0,
+      document.documentElement[`scroll${dimension}`],
+      body ? body[`offset${dimension}`] : 0,
+      document.documentElement[`offset${dimension}`]
     ];
   }
 
-
-
   function calculateScrollArrangements(totalWidth, totalHeight, windowWidth, windowHeight, scrollPads) {
-
     if (totalWidth <= windowWidth && totalHeight <= windowHeight) {
       return [{
-        scrollToX:0,
-        scrollToY:0,
+        scrollToX: 0,
+        scrollToY: 0,
         sx: 0,
         sy: 0,
         sw: windowWidth,
@@ -115,46 +82,43 @@ if (!window['screenCaptureLoaded']) {
     }
 
     const sumPad = scrollPads.top + scrollPads.bottom;
-    const dy = windowHeight <= sumPad ? windowHeight : (windowHeight - sumPad);
-
-    const arrangements = [];
+    const dy = windowHeight <= sumPad ? windowHeight : windowHeight - sumPad;
     const dx = windowWidth;
+    const arrangements = [];
 
-    // See: https://developer.mozilla.org/en-US/docs/Web/API/CanvasRenderingContext2D/drawImage
     const topShot = {
-      scrollToX:0,
-      scrollToY:0,
+      scrollToX: 0,
+      scrollToY: 0,
       sx: 0,
       sy: 0,
       sw: windowWidth,
-      sh: (windowHeight - scrollPads.bottom),
+      sh: Math.max(1, windowHeight - scrollPads.bottom),
       dx: 0,
       dy: 0,
       dw: windowWidth,
-      dh: (windowHeight - scrollPads.bottom)
-
+      dh: Math.max(1, windowHeight - scrollPads.bottom)
     };
+
     const bottomShot = {
-      scrollToX:0,
-      scrollToY:(totalHeight - windowHeight),
+      scrollToX: 0,
+      scrollToY: Math.max(0, totalHeight - windowHeight),
       sx: 0,
       sy: scrollPads.top,
       sw: windowWidth,
-      sh: (windowHeight - scrollPads.bottom),
+      sh: Math.max(1, windowHeight - scrollPads.top),
       dx: 0,
-      dy: totalHeight - windowHeight + scrollPads.top,
+      dy: Math.max(0, totalHeight - windowHeight + scrollPads.top),
       dw: windowWidth,
-      dh: (windowHeight - scrollPads.bottom)
+      dh: Math.max(1, windowHeight - scrollPads.top)
     };
 
     let y = dy;
-
     while (y <= totalHeight - dy) {
       let x = 0;
       while (x <= totalWidth - dx) {
         arrangements.push({
-          scrollToX:x,
-          scrollToY:y,
+          scrollToX: x,
+          scrollToY: y,
           sx: 0,
           sy: scrollPads.top,
           sw: dx,
@@ -168,99 +132,89 @@ if (!window['screenCaptureLoaded']) {
       }
       y += dy;
     }
+
     arrangements.push(bottomShot);
     arrangements.push(topShot);
-
     return arrangements;
   }
 
   function wait(ms) {
-    return new Promise((resolve, _reject) => {
-      setTimeout(resolve, ms);
-    });
+    return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
+  async function nextCapture(arrangement, complete, windowWidth, totalWidth, totalHeight) {
+    scrollToXY(arrangement.scrollToX, arrangement.scrollToY);
+    await wait(SCREEN_CAPTURE_DELAY);
 
+    const response = await chrome.runtime.sendMessage({
+      messageType: MSG_TYPE_CAPTURE,
+      arrangement,
+      x: arrangement.scrollToX,
+      y: arrangement.scrollToY,
+      complete,
+      windowWidth,
+      totalWidth,
+      totalHeight,
+      devicePixelRatio: window.devicePixelRatio
+    });
 
-  async function takeFullPageScreenshot(callback) {
-    const he = findHighestElement();
-    elementWithScrollToFn = he === document.documentElement ? document.documentElement : he.parentElement;
+    if (!response?.ok) {
+      throw new Error(response?.error || 'Frame capture failed');
+    }
+  }
+
+  async function takeFullPageScreenshot() {
+    scrollTarget = findScrollableContainer();
 
     const originalX = getScrollX();
     const originalY = getScrollY();
 
-    scrollToXY(0, 0);
-    await wait(SCREEN_CAPTURE_DELAY);
+    try {
+      scrollToXY(0, 0);
+      await wait(SCREEN_CAPTURE_DELAY);
 
-    const widths = [he.clientWidth, ...getDimensions('Width')];
-    const heights = [he.clientHeight, ...getDimensions('Height')];
+      const totalWidth = findMax([scrollTarget.scrollWidth, ...getDimensions('Width')]);
+      const totalHeight = findMax([scrollTarget.scrollHeight, ...getDimensions('Height')]);
 
-    const totalWidth = findMax(widths);
-    const totalHeight = findMax(heights);
-
-    const windowWidth = window.innerWidth;
-    const windowHeight = window.innerHeight;
-
-    const scrollPads = {top: 200, bottom: 100};
-    const arrangements = calculateScrollArrangements(totalWidth, totalHeight, windowWidth, windowHeight, scrollPads);
-
-    const fns = arrangements.map(
-      (a, idx) => {
-        return async () => nextCapture(a, idx / arrangements.length, windowWidth, totalWidth, totalHeight)
-      }
-    );
-    for (const fn of fns) {
-      await fn();
-    }
-
-    scrollToXY(originalX, originalY);
-    if (callback) {
-      callback();
-    }
-    return true;
-  }
-
-  function nextCapture(
-    arrangement,
-    complete,
-    windowWidth,
-    totalWidth,
-    totalHeight) {
-
-    return new Promise((resolve, reject) => {
-
-      scrollToXY(arrangement.scrollToX, arrangement.scrollToY);
-
-      const data = {
-        messageType: MSG_TYPE_CAPTURE,
-        arrangement,
-        x: arrangement.scrollToX,
-        y: arrangement.scrollToY,
-        complete,
-        windowWidth,
-        totalWidth,
-        totalHeight,
-        devicePixelRatio: window.devicePixelRatio
+      const windowWidth = window.innerWidth;
+      const windowHeight = window.innerHeight;
+      const scrollPads = {
+        top: Math.min(200, Math.floor(windowHeight * 0.2)),
+        bottom: Math.min(100, Math.floor(windowHeight * 0.1))
       };
 
-      window.setTimeout(() => {
-        chrome.runtime.sendMessage(data, captured => {
-          if (captured) {
-            resolve();
-          } else {
-            reject();
-          }
-        });
-      }, SCREEN_CAPTURE_DELAY);
-    });
+      const arrangements = calculateScrollArrangements(
+        totalWidth,
+        totalHeight,
+        windowWidth,
+        windowHeight,
+        scrollPads
+      );
+
+      for (let i = 0; i < arrangements.length; i++) {
+        await nextCapture(arrangements[i], i / arrangements.length, windowWidth, totalWidth, totalHeight);
+      }
+
+      return { ok: true };
+    } finally {
+      scrollToXY(originalX, originalY);
+    }
   }
 
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (!message || message.messageType !== MSG_TYPE_SCROLLPAGE) {
+      return false;
+    }
 
-  // init:
-  if (!window.hasScreenCapturePage) {
-    window.hasScreenCapturePage = true;
-    window['screenCaptureLoaded'] = true;
-    chrome.runtime.onMessage.addListener(onMessage);
-  }
+    (async () => {
+      try {
+        const result = await takeFullPageScreenshot();
+        sendResponse(result);
+      } catch (err) {
+        sendResponse({ ok: false, error: err?.message || String(err) });
+      }
+    })();
 
+    return true;
+  });
 }

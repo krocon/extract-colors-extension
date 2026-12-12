@@ -1,596 +1,507 @@
-import {hexToTailwind, oklchToString, rgb2oklch, rgbaToHslaString} from "./color-converter.js";
-
+import {
+  formatRgbaString,
+  getColorLuminance,
+  hexToTailwind,
+  oklchToString,
+  parseColorToRgba,
+  rgb2oklch,
+  rgbaToHex,
+  rgbaToHslaString
+} from './color-converter.js';
+import { copyTextWithFeedback, escapeHtml } from './utils.js';
 
 /**
- * Scrapes the colors from the currently active tab using Chrome extension APIs.
+ * Scrapes colors and CSS custom properties from the given tab.
  *
- * @returns {Promise<Array>} - A promise that resolves to an array of colors scraped from the tab.
+ * @param {number} tabId
+ * @returns {Promise<{ cssCustomProperties: Record<string, Record<string, string>>, extractedColors: Array<object> }>}
  */
 export async function scrapColors(tabId) {
   try {
-    return chrome.scripting.executeScript({
-      target: {tabId},
+    const results = await chrome.scripting.executeScript({
+      target: { tabId },
       func: getColors
-
-    }).then((res) => {
-      return res[0].result;
     });
+    return results?.[0]?.result ?? { cssCustomProperties: {}, extractedColors: [] };
   } catch (err) {
-    console.error(`failed to execute script: ${err}`);
+    console.error('Failed to extract colors from tab:', err);
+    throw err;
   }
 }
 
-
 /**
- * Retrieves all CSS custom properties that have color values from the loaded style sheets.
- *
- * @returns {Array<Object>} An array of objects containing the rule selector, property name, and property value.
+ * Self-contained page-context extractor injected via chrome.scripting.executeScript.
+ * Must not reference any outer module symbols.
  */
 const getColors = () => {
+  const SKIP_TAGS = new Set([
+    'SCRIPT', 'STYLE', 'META', 'LINK', 'TITLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'BR', 'WBR'
+  ]);
+  const NON_COLOR_KEYWORDS = new Set([
+    '', 'none', 'transparent', 'inherit', 'initial', 'unset', 'revert', 'revert-layer', 'currentcolor'
+  ]);
 
+  // Shared 1x1 canvas for normalizing exotic CSS Color 4 formats (oklch, lab, color(display-p3 ...), etc.)
+  const probeCanvas = document.createElement('canvas');
+  probeCanvas.width = 1;
+  probeCanvas.height = 1;
+  const probeCtx = probeCanvas.getContext('2d', { willReadFrequently: true });
+  const parsedColorCache = new Map();
 
-  /**
-   * Represents an array of HTML elements.
-   * @type {Array<string>}
-   */
-  const elements = ['html', 'body', 'p','div','a','button','input','span','h1','h2','h3','li','ul','table','th','tr','td'];
-
-  /**
-   * Regular expression for validating color values.
-   *
-   * The colorRegex variable represents a regular expression that matches various color formats,
-   * including hexadecimal colors (#RRGGBB or #RGB), RGB, HSL, HWB, LAB, LCH, Oklab, Oklch color models,
-   * and their respective alpha channel variants (e.g., rgba(), hsla(), etc.).
-   *
-   * @type {RegExp}
-   * @see {@link https://developer.mozilla.org/en-US/docs/Web/CSS/color_value}
-   */
-  const colorRegex = /^(#([0-9a-fA-F]{3}){1,2}|(rgb|hsl|hwb|lab|lch|oklab|oklch)a?\((-?\d+%?,\s*){2,3}-?\d*%?\))$/;
-
-  /**
-   * An array containing keywords for various colors.
-   *
-   * @type {string[]}
-   */
-  const colorKeywords = ["aliceblue", "antiquewhite", "aqua", "aquamarine", "azure", "beige", "bisque", "black", "blanchedalmond", "blue", "blueviolet", "brown", "burlywood", "cadetblue", "chartreuse", "chocolate", "coral", "cornflowerblue", "cornsilk", "crimson", "cyan", "darkblue", "darkcyan", "darkgoldenrod", "darkgray", "darkgreen", "darkgrey", "darkkhaki", "darkmagenta", "darkolivegreen", "darkorange", "darkorchid", "darkred", "darksalmon", "darkseagreen", "darkslateblue", "darkslategray", "darkslategrey", "darkturquoise", "darkviolet", "deeppink", "deepskyblue", "dimgray", "dimgrey", "dodgerblue", "firebrick", "floralwhite", "forestgreen", "fuchsia", "gainsboro", "ghostwhite", "gold", "goldenrod", "gray", "green", "greenyellow", "grey", "honeydew", "hotpink", "indianred", "indigo", "ivory", "khaki", "lavender", "lavenderblush", "lawngreen", "lemonchiffon", "lightblue", "lightcoral", "lightcyan", "lightgoldenrodyellow", "lightgray", "lightgreen", "lightgrey", "lightpink", "lightsalmon", "lightseagreen", "lightskyblue", "lightslategray", "lightslategrey", "lightsteelblue", "lightyellow", "lime", "limegreen", "linen", "magenta", "maroon", "mediumaquamarine", "mediumblue", "mediumorchid", "mediumpurple", "mediumseagreen", "mediumslateblue", "mediumspringgreen", "mediumturquoise", "mediumvioletred", "midnightblue", "mintcream", "mistyrose", "moccasin", "navajowhite", "navy", "oldlace", "olive", "olivedrab", "orange", "orangered", "orchid", "palegoldenrod", "palegreen", "paleturquoise", "palevioletred", "papayawhip", "peachpuff", "peru", "pink", "plum", "powderblue", "purple", "rebeccapurple", "red", "rosybrown", "royalblue", "saddlebrown", "salmon", "sandybrown", "seagreen", "seashell", "sienna", "silver", "skyblue", "slateblue", "slategray", "slategrey", "snow", "springgreen", "steelblue", "tan", "teal", "thistle", "tomato", "turquoise", "violet", "wheat", "white", "whitesmoke", "yellow", "yellowgreen"];
-
-  /**
-   * Array of CSS color method names.
-   *
-   * @type {Array<string>}
-   */
-  const cssColorMethods = [
-    "color-adjust",
-    "color-contrast",
-    "color-gamut",
-    "color-grayscale",
-    "color-invert",
-    "color-mix",
-    "color-profile",
-    "color-rendering",
-    "color-saturation",
-    "color-scheme",
-    "color-stop",
-    "color-temperature",
-    "color",
-    "color-interpolation"
-  ];
-
-
-  /**
-   * Converts a component to its hexadecimal representation.
-   *
-   * @param {number} c - The component value to convert.
-   * @return {string} - The hexadecimal representation of the component.
-   */
-  function componentToHex(c) {
-    const hex = c.toString(16);
-    return hex.length === 1 ? '0' + hex : hex;
+  function channelToHex(n) {
+    return Math.min(255, Math.max(0, Math.round(n))).toString(16).padStart(2, '0');
   }
 
-  /**
-   * Retrieves the red, green, and blue components from a hexadecimal color code.
-   *
-   * @param {string} hex - The hexadecimal color code.
-   * @returns {Array} An array containing the red, green, and blue components of the color.
-   */
-  function getRgbComponentsFromHex(hex) {
-    hex = hex.replace(/#/g, '');
-    return [hex.substr(0, 2), hex.substr(2, 2), hex.substr(4, 2)];
+  function parseComputedColor(raw) {
+    if (!raw || typeof raw !== 'string') {
+      return null;
+    }
+    const key = raw.trim();
+    if (parsedColorCache.has(key)) {
+      return parsedColorCache.get(key);
+    }
+    if (NON_COLOR_KEYWORDS.has(key.toLowerCase())) {
+      parsedColorCache.set(key, null);
+      return null;
+    }
+
+    let r;
+    let g;
+    let b;
+    let a = 1;
+
+    const rgbMatch = /^rgba?\(\s*([+-]?\d*\.?\d+)\s*[,\s]\s*([+-]?\d*\.?\d+)\s*[,\s]\s*([+-]?\d*\.?\d+)(?:\s*[,/]\s*([+-]?\d*\.?\d+%?))?\s*\)$/i.exec(key);
+    if (rgbMatch) {
+      r = Math.min(255, Math.max(0, Math.round(parseFloat(rgbMatch[1]))));
+      g = Math.min(255, Math.max(0, Math.round(parseFloat(rgbMatch[2]))));
+      b = Math.min(255, Math.max(0, Math.round(parseFloat(rgbMatch[3]))));
+      if (rgbMatch[4] !== undefined) {
+        a = rgbMatch[4].endsWith('%')
+          ? parseFloat(rgbMatch[4]) / 100
+          : parseFloat(rgbMatch[4]);
+        a = Math.min(1, Math.max(0, a));
+      }
+    } else if (probeCtx) {
+      probeCtx.clearRect(0, 0, 1, 1);
+      probeCtx.fillStyle = 'rgba(0, 0, 0, 0)';
+      probeCtx.fillStyle = key;
+      probeCtx.fillRect(0, 0, 1, 1);
+      const [pr, pg, pb, pa] = probeCtx.getImageData(0, 0, 1, 1).data;
+      r = pr;
+      g = pg;
+      b = pb;
+      a = parseFloat((pa / 255).toFixed(3));
+    } else {
+      parsedColorCache.set(key, null);
+      return null;
+    }
+
+    // Ignore fully transparent colors so rgba(0, 0, 0, 0) never appears as #000000
+    if (a === 0) {
+      parsedColorCache.set(key, null);
+      return null;
+    }
+
+    const alphaRounded = parseFloat(a.toFixed(3));
+    const rgba = alphaRounded < 1
+      ? `rgba(${r}, ${g}, ${b}, ${alphaRounded})`
+      : `rgb(${r}, ${g}, ${b})`;
+    const hex = alphaRounded < 1
+      ? `#${channelToHex(r)}${channelToHex(g)}${channelToHex(b)}${channelToHex(alphaRounded * 255)}`
+      : `#${channelToHex(r)}${channelToHex(g)}${channelToHex(b)}`;
+    const sum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+
+    const entry = { r, g, b, a: alphaRounded, rgba, hex, sum };
+    parsedColorCache.set(key, entry);
+    return entry;
   }
 
-  /**
-   * Extracts the RGB components from the given RGB color string.
-   *
-   * @param {string} rgb - The RGB color string in the format "rgb(r, g, b)" or "rgba(r, g, b)".
-   * @return {Array<string>} - The array containing the RGB components [r, g, b].
-   */
-  function getRgbComponentsFromRgb(rgb) {
-    rgb = rgb.replace(/rgba?\(/, '').replace(')', '');
-    return rgb.split(', ');
+  function isElementVisible(el) {
+    if (typeof el.checkVisibility === 'function') {
+      return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+    }
+    const style = getComputedStyle(el);
+    return style.display !== 'none' && style.visibility !== 'hidden' && parseFloat(style.opacity) > 0;
   }
 
-  /**
-   * Converts an RGB color (string) value to a hexadecimal representation.
-   *
-   * @param {string} rgb - The RGB color value to convert. It should be in the format "rgb(r, g, b)".
-   * @returns {string} The hexadecimal representation of the given RGB color.
-   */
-  function rgbToHex(rgb) {
-    const rgbArr = getRgbComponentsFromRgb(rgb);
-    return '#' + componentToHex(parseInt(rgbArr[0])) + componentToHex(parseInt(rgbArr[1])) + componentToHex(parseInt(rgbArr[2]));
+  function extractColors() {
+    const colorMap = new Map();
+
+    function recordColor(rawValue, visible) {
+      const parsed = parseComputedColor(rawValue);
+      if (!parsed) {
+        return;
+      }
+      const existing = colorMap.get(parsed.rgba);
+      if (existing) {
+        existing.count += 1;
+        if (visible) {
+          existing.visible = true;
+        }
+      } else {
+        colorMap.set(parsed.rgba, {
+          ...parsed,
+          visible,
+          count: 1
+        });
+      }
+    }
+
+    function walkRoot(root) {
+      if (!root) {
+        return;
+      }
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+      let el = root instanceof Element ? root : walker.nextNode();
+
+      while (el) {
+        if (SKIP_TAGS.has(el.tagName)) {
+          el = walker.nextNode();
+          continue;
+        }
+
+        const visible = isElementVisible(el);
+        const style = getComputedStyle(el);
+
+        recordColor(style.color, visible);
+        recordColor(style.backgroundColor, visible);
+
+        if (parseFloat(style.borderTopWidth) > 0) {
+          recordColor(style.borderTopColor, visible);
+        }
+        if (parseFloat(style.borderBottomWidth) > 0) {
+          recordColor(style.borderBottomColor, visible);
+        }
+
+        if (el instanceof SVGElement) {
+          recordColor(style.fill, visible);
+          recordColor(style.stroke, visible);
+        }
+
+        if (el.shadowRoot) {
+          walkRoot(el.shadowRoot);
+        }
+
+        el = walker.nextNode();
+      }
+    }
+
+    walkRoot(document.documentElement);
+    return Array.from(colorMap.values()).sort((a, b) => a.sum - b.sum);
   }
 
-
-  /**
-   * Checks if the specified element and its ancestors are visible.
-   * An element is considered visible if its CSS display property is not 'none' or 'hidden',
-   * and its visibility CSS property is not 'hidden'.
-   *
-   * @param {Element} el - The element to check visibility for.
-   * @returns {boolean} - True if the element and its ancestors are visible, false otherwise.
-   */
-  function isVisible(el) {
-    if (['none', 'hidden'].includes(getComputedStyle(el).display) || getComputedStyle(el).visibility === 'hidden') {
+  function isCssColorValue(value) {
+    const trimmed = value.trim();
+    if (!trimmed) {
       return false;
     }
-    let parent = el.parentElement;
-    while (parent !== null) {
-      if (['none', 'hidden'].includes(getComputedStyle(parent).display) || getComputedStyle(parent).visibility === 'hidden') {
-        return false;
+    const lower = trimmed.toLowerCase();
+    if (NON_COLOR_KEYWORDS.has(lower)) {
+      return false;
+    }
+    if (typeof CSS !== 'undefined' && typeof CSS.supports === 'function') {
+      return CSS.supports('color', trimmed);
+    }
+    return /^#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(trimmed);
+  }
+
+  function getCSSCustomPropertiesAsMap() {
+    const map = {};
+
+    function addProperty(selector, propertyName, propertyValue) {
+      if (!map[selector]) {
+        map[selector] = {};
       }
-      parent = parent.parentElement;
+      map[selector][propertyName] = propertyValue;
     }
-    return true;
-  }
 
-
-
-
-  /**
-   * Extracts extra colors from given elements.
-   *
-   * @return {Array} - The extra colors extracted from the given elements.
-   *
-   *     [
-   *       {
-   *         element: 'p' | 'div', ...
-   *         visible: true | false,
-   *         bgColor: {
-   *           hex: '#0098db',
-   *           rgba: '#0098db',
-   *           sum: 56789 // for sorting
-   *         },
-   *         color: {
-   *           hex: '#0098db',
-   *           rgba: '#0098db',
-   *           sum: 678
-   *         }
-   *       },
-   *       ...
-   *     ]
-   *
-   */
-  function extractColors(){
-    const ret = [];
-    for (const ele of elements) {
-      extractColorsFromGivenElement(ele, ret);
-    }
-    return ret;
-  }
-
-  /**
-   * Calculates the sum of the weighted RGB components of a given hexadecimal color.
-   *
-   * @param {string} hex - The hexadecimal color code.
-   * @return {number} - The sum of the weighted RGB components.
-   */
-  function rgbaSum(hex){
-    const [r, g, b] = getRgbComponentsFromHex(hex);
-    return (0.3 * parseInt(r, 16) / 255) + (0.59 * parseInt(g, 16) / 255) + (0.11 * parseInt(b, 16) / 255);
-  }
-
-  /**
-   * Extracts colors and visibility from elements matching the given selector.
-   *
-   * @param {string} element - The CSS selector for the elements to extract colors from.
-   * @param {Array} ret - The array to store the extracted colors and visibility.
-   * @returns {Array} - The modified ret array containing the extracted colors and visibility.
-   */
-  function extractColorsFromGivenElement(element, ret) {
-    document
-      .querySelectorAll(element)
-      .forEach(el => {
-        const style = getComputedStyle(el);
-        const colorRgba = style.color;
-        const colorHex = rgbToHex(colorRgba);
-        const bgColorRgba = style.backgroundColor;
-        const bgColorHex = rgbToHex(bgColorRgba);
-        const visible = isVisible(el);
-
-        const item = {
-          element: element+'',
-          visible: visible,
-          color: {
-            hex: colorHex,
-            rgba: colorRgba,
-            sum: rgbaSum(colorHex)
-          },
-          bgColor: {
-            hex: bgColorHex,
-            rgba: bgColorRgba,
-            sum: rgbaSum(bgColorHex)
-          }
-        };
-        if (!arrayContainsObject(ret, item, isEqual)) {
-          ret.push(item);
-        }
-    });
-    return ret;
-  }
-
-  /**
-   * Determines whether two objects are equal based on their element, visibility, and color.
-   *
-   * @param {object} o1 - The first object to compare.
-   * @param {object} o2 - The second object to compare.
-   * @returns {boolean} - True if the objects are equal, false otherwise.
-   */
-  function isEqual(o1, o2) {
-    return o1.element === o2.element
-      && o1.visible === o2.visible
-      && o1.color.rgba === o2.color.rgba
-      && o1.bgColor.rgba === o2.bgColor.rgba;
-  }
-
-  /**
-   * Checks if an object is present in an array using a custom comparator function.
-   *
-   * @param {Array} arr - The array to search.
-   * @param {Object} obj - The object to check for presence.
-   * @param {Function} comparator - The custom comparator function to use for comparison.
-   * @return {boolean} - True if the object is found in the array, false otherwise.
-   */
-  function arrayContainsObject(arr, obj, comparator) {
-    return arr.some(item => comparator(item, obj));
-  }
-
-
-
-
-  /**
-   * Checks if the given value is a valid css color.
-   *
-   * @param {string} value - The value to be checked.
-   * @return {boolean} - True if the value is a valid color, false otherwise.
-   */
-  function isColor(value) {
-    if (cssColorMethods.includes(value)) return true;
-    if (colorKeywords.includes(value)) return true;
-    return colorRegex.test(value.trim());
-  }
-
-  /**
-   * Retrieves all CSS custom properties that have color values from the loaded style sheets.
-   *
-   * @returns {Array<Object>} An array of objects containing the rule selector, property name, and property value.
-   */
-  function getCSSCustomProperties() {
-    const ret = [];
-
-    function handleRule(rule) {
-      const style = rule.style;
+    function handleStyleDeclaration(selector, style) {
+      if (!style) {
+        return;
+      }
       for (let i = 0; i < style.length; i++) {
         const propertyName = style[i];
         if (propertyName.startsWith('--')) {
-          let propertyValue = style.getPropertyValue(propertyName);
-          if (isColor(propertyValue)) {
-            ret.push({
-              rule: rule.selectorText,
-              propertyName,
-              propertyValue
-            });
+          const propertyValue = style.getPropertyValue(propertyName).trim();
+          if (isCssColorValue(propertyValue)) {
+            addProperty(selector, propertyName, propertyValue);
           }
         }
       }
     }
 
-    for (const styleSheet of document.styleSheets) {
-      if (styleSheet.href===null || styleSheet.href.startsWith(window.location.origin)) {
-        for (const rule of styleSheet.cssRules) {
-          if (rule instanceof CSSStyleRule) {
-            handleRule(rule);
+    function walkRuleList(rules, contextPrefix = '') {
+      if (!rules) {
+        return;
+      }
+      for (const rule of rules) {
+        if (rule.style && rule.selectorText) {
+          const selector = contextPrefix ? `${contextPrefix} > ${rule.selectorText}` : rule.selectorText;
+          handleStyleDeclaration(selector, rule.style);
+        }
+        // Recurse into @layer, @media, @supports, @container, and nested CSSStyleRule
+        if (rule.cssRules && rule.cssRules.length > 0) {
+          let label = contextPrefix;
+          if (rule instanceof CSSMediaRule) {
+            label = contextPrefix ? `${contextPrefix} @media ${rule.conditionText}` : `@media ${rule.conditionText}`;
+          } else if (typeof CSSLayerBlockRule !== 'undefined' && rule instanceof CSSLayerBlockRule) {
+            const layerName = rule.name ? ` ${rule.name}` : '';
+            label = contextPrefix ? `${contextPrefix} @layer${layerName}` : `@layer${layerName}`;
+          } else if (typeof CSSSupportsRule !== 'undefined' && rule instanceof CSSSupportsRule) {
+            label = contextPrefix ? `${contextPrefix} @supports ${rule.conditionText}` : `@supports ${rule.conditionText}`;
+          } else if (rule.selectorText) {
+            label = contextPrefix ? `${contextPrefix} ${rule.selectorText}` : rule.selectorText;
           }
+          walkRuleList(rule.cssRules, label);
         }
       }
-    } // for
-    return ret;
-  }
+    }
 
-  /**
-   * Retrieves all CSS custom properties as a nested map.
-   *
-   * @returns {Object} - Nested map of CSS custom properties.
-   */
-  function getCSSCustomPropertiesAsMap() {
-    const properties = getCSSCustomProperties();
-    const map = {};
-    properties.forEach(property => {
-      const { propertyName, propertyValue, rule } = property;
-      if (!map[rule]) {
-        map[rule] = {};
+    const allSheets = [
+      ...Array.from(document.styleSheets || []),
+      ...Array.from(document.adoptedStyleSheets || [])
+    ];
+
+    for (const styleSheet of allSheets) {
+      try {
+        walkRuleList(styleSheet.cssRules);
+      } catch {
+        // Cross-origin stylesheet without CORS headers; skip safely
       }
-      map[rule][propertyName] = propertyValue;
-    });
+    }
+
     return map;
   }
 
-
-
-  
-  const ret = {
+  return {
     cssCustomProperties: getCSSCustomPropertiesAsMap(),
-    extractedColors: extractColors().sort((a, b) => (a.bgColor.sum > b.bgColor.sum) ? 1 : -1),
+    extractedColors: extractColors()
   };
-  if (window.location.href.includes('debug=1')) {
-    console.log(ret);
-  }
-  return ret;
 };
 
-
 /**
- * Returns an array of unique colors from the given array of colors.
+ * Deduplicates an array of color objects in O(N) by actual normalized RGBA value
+ * (NOT by luminance sum, so distinct colors with identical luminance are preserved).
  *
- * @param {string[]} colors - The array of colors.
- * @returns {string[]} - An array of unique colors.
+ * @param {Array<{ rgba?: string, hex?: string, r?: number, g?: number, b?: number, a?: number, sum?: number }>} colors
+ * @returns {Array<object>}
  */
-export const getUniqColors = (colors) => {
-  const ret = [];
-  for (const c of colors) {
-    if (!arrayContainsObject(ret, c, isColorEqual)) {
-      ret.push(c);
+export function getUniqColors(colors) {
+  const seen = new Map();
+  for (const color of colors) {
+    if (!color) {
+      continue;
+    }
+    const parsed = (color.r !== undefined && color.g !== undefined && color.b !== undefined)
+      ? [color.r, color.g, color.b, color.a ?? 1]
+      : parseColorToRgba(color.rgba || color.hex || '');
+
+    if (!parsed || parsed[3] === 0) {
+      continue;
+    }
+
+    const [r, g, b, a] = parsed;
+    const canonicalRgba = formatRgbaString(r, g, b, a);
+    if (!seen.has(canonicalRgba)) {
+      seen.set(canonicalRgba, {
+        ...color,
+        r,
+        g,
+        b,
+        a,
+        rgba: canonicalRgba,
+        hex: rgbaToHex(r, g, b, a),
+        sum: color.sum ?? getColorLuminance(r, g, b)
+      });
     }
   }
-  return ret;
-};
-
-export function getRgbArrFromRgbString(rgbString) {
-  const rgbaRegex = /rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*(\d+(\.\d+)?))?\)/;
-  const matches = rgbString.match(rgbaRegex);
-  if (!matches) {
-    throw new Error('Ungültiges RGB- oder RGBA-Format');
-  }
-
-  const [, r, g, b, a] = matches.map(Number); // ignore first match
-
-  if (!isNaN(a)) {
-    return [r, g, b, a];
-  } else {
-    return [r, g, b];
-  }
+  return Array.from(seen.values());
 }
 
 /**
- * Generates an HTML string to render a list of colors.
+ * Builds enriched format strings for a color object.
  *
- * @param {Array} colors - An array of color objects.
- * @param {string} colors[].hex - The hexadecimal representation of the color.
- * @param {string} colors[].rgba - The RGBA representation of the color.
- * @returns {string} - The generated HTML string.
+ * @param {object} color
  */
-export function renderColors(colors)  {
-  const buf = [''];
-  colors.forEach(color => {
-    const [r, g, b, a] = getRgbArrFromRgbString(color.rgba);
-    const oklch = rgb2oklch(r, g, b, a);
-    const oklchStr = oklchToString(...oklch);
-    const tw = hexToTailwind(color.hex);
-    const hslaStr = rgbaToHslaString(r, g, b, a);
-    buf.push(`
-        <div class="chip">
-          <div 
-              title="rgb: click, hex: shift+click, oklchStr: alt+click"
-              class="colored-div" 
-              data-color-1="${color.rgba}" 
-              data-color-2="${color.hex}" 
-              data-color-3="${oklchStr}" 
-              data-color-4="${tw}" 
-              style="background-color: ${color.rgba}"></div>
-          <div class="color-box-text hex">${color.hex}</div>
-          <div class="color-box-text rgb">${color.rgba}</div>
-          <div class="color-box-text oklch">${oklchStr}</div>
-          <div class="color-box-text oklch">${hslaStr}</div>`);
-    if (tw) {
-      buf.push(`<div class="color-box-text tailwind">${tw}</div>`);
+export function formatColorTokens(color) {
+  const parsed = (color.r !== undefined && color.g !== undefined && color.b !== undefined)
+    ? [color.r, color.g, color.b, color.a ?? 1]
+    : (parseColorToRgba(color.rgba || color.hex || '') ?? [0, 0, 0, 1]);
+
+  const [r, g, b, a] = parsed;
+  const rgba = formatRgbaString(r, g, b, a);
+  const hex = rgbaToHex(r, g, b, a);
+  const oklch = rgb2oklch(r, g, b, a);
+  const oklchStr = oklchToString(...oklch);
+  const hslaStr = rgbaToHslaString(r, g, b, a);
+  const tailwind = hexToTailwind(hex);
+
+  return { r, g, b, a, rgba, hex, oklchStr, hslaStr, tailwind };
+}
+
+/**
+ * Generates an escaped HTML snippet of color cards for clipboard HTML export.
+ *
+ * @param {Array<object>} colors
+ * @returns {string}
+ */
+export function buildExportableColorsHtml(colors) {
+  return colors.map((color) => {
+    const t = formatColorTokens(color);
+    const twHtml = t.tailwind ? `<div class="color-box-text tailwind">${escapeHtml(t.tailwind)}</div>` : '';
+    return `<div class="chip">
+  <div class="colored-div" style="background-color: ${escapeHtml(t.rgba)}"></div>
+  <div class="color-box-text hex">${escapeHtml(t.hex)}</div>
+  <div class="color-box-text rgb">${escapeHtml(t.rgba)}</div>
+  <div class="color-box-text oklch">${escapeHtml(t.oklchStr)}</div>
+  <div class="color-box-text hsla">${escapeHtml(t.hslaStr)}</div>
+  ${twHtml}
+</div>`;
+  }).join('\n');
+}
+
+/**
+ * Renders color chips safely into a container using DOM APIs (no innerHTML interpolation).
+ * Each swatch and value text is keyboard-focusable and copies its value on click.
+ *
+ * @param {Array<object>} colors
+ * @param {HTMLElement} container
+ */
+export function renderColorsOnDiv(colors, container) {
+  container.replaceChildren();
+
+  if (!colors.length) {
+    const emptyMsg = document.createElement('p');
+    emptyMsg.className = 'empty-state';
+    emptyMsg.textContent = 'No colors found.';
+    container.appendChild(emptyMsg);
+    return;
+  }
+
+  const fragment = document.createDocumentFragment();
+
+  for (const color of colors) {
+    const tokens = formatColorTokens(color);
+
+    const chip = document.createElement('div');
+    chip.className = 'chip';
+
+    const swatchBtn = document.createElement('button');
+    swatchBtn.type = 'button';
+    swatchBtn.className = 'colored-div';
+    swatchBtn.style.backgroundColor = tokens.rgba;
+    swatchBtn.title = 'Click: RGB · Shift+Click: Hex · Alt+Click: OKLCH';
+    swatchBtn.setAttribute('aria-label', `Copy color ${tokens.hex} (${tokens.rgba})`);
+    swatchBtn.addEventListener('click', (evt) => {
+      const value = evt.shiftKey ? tokens.hex : evt.altKey ? tokens.oklchStr : tokens.rgba;
+      copyTextWithFeedback(value, `"${value}" copied to clipboard.`);
+    });
+    chip.appendChild(swatchBtn);
+
+    const valueRows = [
+      { cls: 'hex', text: tokens.hex },
+      { cls: 'rgb', text: tokens.rgba },
+      { cls: 'oklch', text: tokens.oklchStr },
+      { cls: 'hsla', text: tokens.hslaStr }
+    ];
+    if (tokens.tailwind) {
+      valueRows.push({ cls: 'tailwind', text: tokens.tailwind });
     }
-    buf.push(`
-        </div>
-      `);
-  });
-  buf.push(`</div>`);
-  return buf.join('');
-}
 
+    for (const row of valueRows) {
+      const valueBtn = document.createElement('button');
+      valueBtn.type = 'button';
+      valueBtn.className = `color-box-text ${row.cls}`;
+      valueBtn.textContent = row.text;
+      valueBtn.title = `Copy ${row.text}`;
+      valueBtn.addEventListener('click', () => {
+        copyTextWithFeedback(row.text, `"${row.text}" copied to clipboard.`);
+      });
+      chip.appendChild(valueBtn);
+    }
 
-/**
- * Checks if an array contains an object using a comparator function.
- *
- * @param {Array} arr - The array to check.
- * @param {Object} obj - The object to look for.
- * @param {Function} comparator - The comparator function to use.
- *                               Should accept two parameters: item (array element) and obj (search object),
- *                               and return a boolean indicating whether they match or not.
- * @return {boolean} - Returns true if the array contains the object, false otherwise.
- */
-function arrayContainsObject(arr, obj, comparator) {
-  return arr.some(item => comparator(item, obj));
+    fragment.appendChild(chip);
+  }
+
+  container.appendChild(fragment);
 }
 
 /**
- * Checks if the sum of RGB values of two objects are equal.
+ * Creates a PNG data URL of the extracted color palette.
  *
- * @param {Object} o1 - The first color object to compare.
- * @param {Object} o2 - The second color object to compare.
- * @param {number} o1.sum - The sum of RGB values of o1.
- * @param {number} o2.sum - The sum of RGB values of o2.
- * @return {boolean} Returns true if the sum of RGB values of o1 and o2 are equal, otherwise false.
- */
-function isColorEqual(o1, o2) {
-  return o1.sum === o2.sum;
-}
-
-
-/**
- * Create a color image based on an array of colors.
- *
- * @param {Array<string>} colors - An array of colors in hexadecimal notation.
- *        [
- *         color: {
- *           hex: '#0098db',
- *           rgba: '#0098db',
- *           sum: 678
- *         }, ...
- *      ]
- * @return {string} - The base64 encoded data URL of the generated image.
+ * @param {Array<object>} colors
+ * @returns {string}
  */
 export function createColorImage(colors) {
   return createColorImageCanvas(colors).toDataURL('image/png');
 }
 
 /**
- * Creates a color image canvas based on the given colors.
+ * Creates a HiDPI canvas displaying all colors and their formatted values
+ * without mutating window.devicePixelRatio.
  *
- * @param {Array<Object>} colors - An array of color objects.
- * @property {string} colors[].hex - The hexadecimal representation of the color.
- * @property {string} colors[].rgba - The RGBA representation of the color.
- * @return {HTMLCanvasElement} The color image canvas.
+ * @param {Array<object>} colors
+ * @returns {HTMLCanvasElement}
  */
 export function createColorImageCanvas(colors) {
   const canvas = document.createElement('canvas');
-  const numberOfColorBoxesPerRow = 3;
+  const cols = 3;
   const boxWidth = 100;
-  const colorBoxHeight = 100;
+  const boxHeight = 100;
   const paddingX = 400;
-  const paddingY = 60;
-  const totalRows = Math.ceil(colors.length / numberOfColorBoxesPerRow);
-  const imageWidth = (boxWidth + paddingX) * numberOfColorBoxesPerRow;
-  const imageHeight = ((colorBoxHeight + paddingY) * totalRows);
+  const paddingY = 72;
+  const margin = 24;
+  const scale = 2;
 
-  window.devicePixelRatio = 2;
-  canvas.height = imageHeight;
-  canvas.width = imageWidth;
-  const img = canvas.getContext('2d');
+  const totalRows = Math.max(1, Math.ceil(colors.length / cols));
+  const logicalWidth = margin * 2 + (boxWidth + paddingX) * cols;
+  const logicalHeight = margin * 2 + (boxHeight + paddingY) * totalRows;
 
-  if (img) {
-    const imageData = img.createImageData(imageWidth, imageHeight);
-    img.putImageData(imageData, 0, 0);
-    img.fillStyle = 'white';
-    img.fillRect(0, 0, imageWidth, imageHeight);
-    img.font = 'normal 16pt sans-serif';
+  canvas.width = logicalWidth * scale;
+  canvas.height = logicalHeight * scale;
 
-    let colorCounter = 0;
-    for (let r = 0; r < totalRows; r++) {
-      const co_y =  ((colorBoxHeight + paddingY) * r);
-      for (let c = 0; c < numberOfColorBoxesPerRow; c++) {
-        if (colorCounter === colors.length) {
-          break;
-        } else {
-          const co_x =  ((paddingX + boxWidth) * c);
-          drawColorBox(img, colors[colorCounter], co_x, co_y, boxWidth, colorBoxHeight);
-          colorCounter++;
-        }
-      }
-    }
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return canvas;
   }
+
+  ctx.scale(scale, scale);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, logicalWidth, logicalHeight);
+  ctx.font = 'normal 14px system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'left';
+
+  colors.forEach((color, idx) => {
+    const r = Math.floor(idx / cols);
+    const c = idx % cols;
+    const x = margin + (boxWidth + paddingX) * c;
+    const y = margin + (boxHeight + paddingY) * r;
+    drawColorBox(ctx, color, x, y, boxWidth, boxHeight);
+  });
+
   return canvas;
 }
 
+function drawColorBox(ctx, color, x, y, width, height) {
+  const tokens = formatColorTokens(color);
 
+  ctx.save();
+  ctx.shadowBlur = 4;
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.25)';
+  ctx.fillStyle = tokens.rgba;
+  ctx.fillRect(x, y, width, height);
+  ctx.restore();
 
-/**
- * Draws a color box on a canvas context.
- *
- * @param {CanvasRenderingContext2D} imgContext - The canvas rendering context on which to draw the color box.
- * @param {object} color - The color object that contains the rgba and hex values of the color.
- * @param {number} x - The x-coordinate of the top-left corner of the color box.
- * @param {number} y - The y-coordinate of the top-left corner of the color box.
- * @param {number} color_box_width - The width of the color box.
- * @param {number} color_box_height - The height of the color box.
- */
-function drawColorBox(imgContext, color, x, y, color_box_width, color_box_height) {
-  imgContext.shadowBlur = 3;
-  imgContext.shadowColor = 'rgba(0,0,0,0.5)';
-  imgContext.fillStyle = color.rgba;
-  imgContext.fillRect(x, y, color_box_width, color_box_height);
-  imgContext.fillStyle = '#000';
-  imgContext.textAlign = 'left';
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.2)';
+  ctx.strokeRect(x, y, width, height);
 
-  x = x + color_box_width + 20;
-  imgContext.fillText(color.hex, x, y + 20);
-  imgContext.fillText(color.rgba, x, y + 50);
-
-  const [r, g, b, a] = getRgbArrFromRgbString(color.rgba);
-  const oklch = rgb2oklch(r, g, b, a);
-  const oklchStr = oklchToString(...oklch);
-  const tw = hexToTailwind(color.hex);
-  imgContext.fillText(oklchStr, x, y + 80);
-  if (tw) {
-    imgContext.fillText(tw, x, y  + 110);
-  }
-}
-
-
-
-
-/**
- * Renders colors on a specified div element and adds a click listener.
- *
- * @param {Array<string>} colors - An array of color values to render.
- * @param {HTMLElement} div - The target div element to render the colors on.
- * @return {void}
- */
-export function renderColorsOnDiv(colors, div){
-  div.innerHTML = renderColors(colors);
-  div
-    .querySelectorAll('div[data-color-1]')
-    .forEach(ele =>
-      ele.addEventListener('click', (evt) => copyColor(ele, evt))
-    );
-}
-
-
-
-
-/**
- * Copies the color value from the target element to the clipboard.
- *
- * @param {HTMLDivElement} colorDiv - The target of the click.
- */
-function copyColor(colorDiv, evt) {
-  const key = evt.shiftKey ? '2' : evt.altKey ? '3': '1';
-  const color = colorDiv.getAttribute('data-color-' + key);
-  navigator.clipboard.writeText(color).then(() => setLabelText(`"${color}" copied to clipboard.`));
-}
-
-/**
- * Sets the text of a div element and applies an optional animation.
- *
- * @param {string} s - The text to set.
- * @param {string} [animation] - The animation class to apply (optional).
- * @return {void} - No return value.
- */
-function setLabelText(s, animation) {
-  const divText = document.querySelector(".text-div");
-  divText.innerText = s;
-  if (s) {
-    if (!animation) {
-      animation = 'animate__flash';
-    }
-    divText.className = 'text-div';
-    setTimeout(() => {
-      divText.classList.add("animate__animated");
-      divText.classList.add(animation);
-    }, 20);
+  const textX = x + width + 18;
+  ctx.fillStyle = '#111111';
+  ctx.fillText(tokens.hex, textX, y + 20);
+  ctx.fillText(tokens.rgba, textX, y + 44);
+  ctx.fillText(tokens.oklchStr, textX, y + 68);
+  ctx.fillText(tokens.hslaStr, textX, y + 92);
+  if (tokens.tailwind) {
+    ctx.fillText(`tw: ${tokens.tailwind}`, textX, y + 116);
   }
 }

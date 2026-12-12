@@ -1,25 +1,26 @@
-
-.select-box {
-    position: relative;
+.select-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
 }
 
-
-label > select {
-    appearance: none;
-    -webkit-appearance: none;
-    -moz-appearance: none;
-    padding: 8px;
-    border: 1px solid #ccc;
-    border-radius: 5px;
-}
-label > select:focus {
-    outline: none;
+.select-field > select {
+  appearance: auto;
+  padding: 5px 8px;
+  border: 1px solid var(--ge-border-color);
+  border-radius: 5px;
+  background-color: var(--ge-surface-bg);
+  color: var(--ge-body-color);
+  font-size: 13px;
+  cursor: pointer;
 }
 
-label > select option {
-    background-color: #f9f9f9;
+.select-field > select:hover {
+  background-color: var(--ge-surface-hover-bg);
 }
 
-label > select:hover {
-    background-color: #f0f0f0;
+.select-field > select option {
+  background-color: var(--ge-body-bg);
+  color: var(--ge-body-color);
 }

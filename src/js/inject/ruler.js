@@ -1,978 +1,722 @@
-//noinspection CssUnresolvedCustomProperty
+if (!window.__extractColorsRulerLoaded) {
+  window.__extractColorsRulerLoaded = true;
+  window.__extractColorsRulerActive = false;
 
-chrome.runtime.onMessage
-  .addListener((_msg, _sender, _response) => {});
+  const COUNTER_INCREMENT = 50;
+  const FREELINE_SIZE = 10;
+  const RULER_SIZE = 20;
+  const DELETE_KEYS = new Set(['Delete', 'Backspace']);
 
-
-if (!window['rulerLoaded']) {
-
-  window['rulerLoaded'] = true;
-
-  const debugging = window.location.href.includes('debug=1');
-  const counterIncrement = 50;
-
-  const CSS_TO_INJECT = `
- <style>     
-.extract-colors-devtool {
-    --ruler-container-horizontal-top-pos: 0px;
-
-    --ruler-border-color: rgba(0,0,0,0.1);
-    --rulerNumbers: #000;
-    --ruler-num-fontsize: 10px;
-    --ruler-num-padding-line-start: 0.75ch;
-    --ruler-unit: 1px;
-    --ruler-x: 1;
-    --ruler-y: 1;
-
-    --ruler1-bdw: 1px;
-    --ruler-hash-mark-fraction-line: #111;
-    --ruler1-h: 8px;
-    --ruler1-space: 5;
-
-    --ruler2-bdw: 1px;
-    --ruler-hash-mark-main-line: #000;
-    --ruler2-h: 20px;
-    --ruler2-space: ${counterIncrement};
-
-    --lineColor: rgba(0, 0, 255, 0.3);
-    /*--lineColor: rgba(0, 255, 255, 0.83);  TODO */
-    --lineWidth: 1px;
-
-    --line-marker-bg: rgba(0,0,0,0.9);
-    --line-marker-color: #fff;
-    --line-marker-delete-btn-bg: #111;
-    --line-marker-delete-btn-color: cyan;
-    --line-marker-delete-btn-hover-bg: #fff;
-    --line-marker-delete-btn-hover-color: #5e0000;
-
-    --snap-line-color: rgba(255, 0, 0, 0.5);
-    
-    --counter-x-start: 0;
-    --counter-y-start: 0;
-    --ruler-margin-top: 0px;
-    --ruler-margin-left: 0px;
+  const RULER_CSS = `
+:host {
+  all: initial;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 0;
+  z-index: 2147483647;
+  pointer-events: none;
+  font-family: system-ui, -apple-system, sans-serif;
 }
-
-
 
 .extract-colors-devtool {
-    display: block;
+  --ruler-border-color: rgba(0, 0, 0, 0.15);
+  --ruler-bg: rgba(255, 255, 255, 0.88);
+  --ruler-numbers: #111;
+  --ruler-num-fontsize: 10px;
+  --ruler-num-padding-line-start: 0.75ch;
+  --ruler-unit: 1px;
+  --ruler-x: 1;
+  --ruler-y: 1;
+
+  --ruler1-bdw: 1px;
+  --ruler-hash-mark-fraction-line: #333;
+  --ruler1-h: 8px;
+  --ruler1-space: 5;
+
+  --ruler2-bdw: 1px;
+  --ruler-hash-mark-main-line: #000;
+  --ruler2-h: 20px;
+  --ruler2-space: ${COUNTER_INCREMENT};
+
+  --lineColor: rgba(0, 102, 255, 0.65);
+  --lineWidth: 1px;
+
+  --line-marker-bg: rgba(0, 0, 0, 0.88);
+  --line-marker-color: #fff;
+  --line-marker-delete-btn-bg: #222;
+  --line-marker-delete-btn-color: #67e8f9;
+  --line-marker-delete-btn-hover-bg: #fff;
+  --line-marker-delete-btn-hover-color: #b91c1c;
+
+  --snap-line-color: rgba(239, 68, 68, 0.65);
+  --counter-x-start: 0;
+  --counter-y-start: 0;
+  --ruler-margin-top: 0px;
 }
 
-
-.extract-colors-devtool .hidden{
-    display: none !important;
+.hidden {
+  display: none !important;
 }
 
-.extract-colors-devtool .snap-line-div {
-    display: block;
-    position: fixed;
-    background-color: var(--snap-line-color);
-    z-index: 2147483647;
-}
-.extract-colors-devtool .snap-line-horizontal {
-    left: 0;
-    width: 100vw;
-    height: 1px;
-}
-.extract-colors-devtool .snap-line-vertical {
-    top:0;
-    width: 1px;
-    height: 100vh;
+.ruler-main-div {
+  display: none;
 }
 
-.extract-colors-devtool.ruler-main-div {
-    display: none;
+.snap-line-div {
+  display: block;
+  position: fixed;
+  background-color: var(--snap-line-color);
+  z-index: 2147483646;
+  pointer-events: none;
 }
 
-.extract-colors-devtool .single-ruler-div {
-    z-index: 2147483647;
-    background-attachment: fixed;
-    background-position: 0 0;
-    box-sizing: initial;
+.snap-line-horizontal {
+  left: 0;
+  width: 100vw;
+  height: 1px;
 }
 
-.extract-colors-devtool .ruler-container-horizontal-top {
-    position: absolute;
-    top: var(--ruler-container-horizontal-top-pos);
-    right: 0;
-    width: 100%;
-    height: 20px;
-    border-bottom: 1px solid var(--ruler-border-color);
-    background-image: linear-gradient(90deg, var(--ruler-hash-mark-fraction-line) 0 var(--ruler1-bdw), transparent 0),
+.snap-line-vertical {
+  top: 0;
+  width: 1px;
+  height: 100vh;
+}
+
+.single-ruler-div {
+  z-index: 2147483647;
+  box-sizing: border-box;
+  pointer-events: auto;
+  background-color: var(--ruler-bg);
+}
+
+.ruler-container-horizontal-top {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 20px;
+  border-bottom: 1px solid var(--ruler-border-color);
+  background-image:
+    linear-gradient(90deg, var(--ruler-hash-mark-fraction-line) 0 var(--ruler1-bdw), transparent 0),
     linear-gradient(90deg, var(--ruler-hash-mark-main-line) 0 var(--ruler2-bdw), transparent 0);
-    background-repeat: repeat-x, repeat-x;
-    background-size: calc(var(--ruler-unit) * var(--ruler1-space) * var(--ruler-x)) var(--ruler1-h),
+  background-repeat: repeat-x, repeat-x;
+  background-size:
+    calc(var(--ruler-unit) * var(--ruler1-space) * var(--ruler-x)) var(--ruler1-h),
     calc(var(--ruler-unit) * var(--ruler2-space) * var(--ruler-x)) var(--ruler2-h);
 }
 
-.extract-colors-devtool .ruler-container-vertical-left-outer-div {
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 22px;
-    height: 100vh;
-    overflow: clip;
+.ruler-container-vertical-left-outer-div {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 22px;
+  height: 100vh;
+  overflow: clip;
+  pointer-events: none;
 }
-.extract-colors-devtool .ruler-container-vertical-left {
-    overflow: clip;
-    position: relative;
-    top: var(--ruler-margin-top);
-    right: 0;
-    width: 22px;
-    height: max( calc(100% - var(--ruler-margin-top) ), calc(100vh - var(--ruler-margin-top)));
-    /*top: var(--ruler-margin-top);*/
-    left: 0;
-    border-right: 1px solid var(--ruler-border-color);
-    background-attachment: local;
-    background-image: linear-gradient(90deg, var(--ruler-hash-mark-fraction-line) 0 var(--ruler1-bdw), transparent 0),
-    linear-gradient(90deg, var(--ruler-hash-mark-main-line) 0 var(--ruler2-bdw), transparent 0),
+
+.ruler-container-vertical-left {
+  overflow: clip;
+  position: relative;
+  top: var(--ruler-margin-top);
+  left: 0;
+  width: 22px;
+  height: calc(100vh + 100px);
+  border-right: 1px solid var(--ruler-border-color);
+  background-image:
     linear-gradient(0deg, var(--ruler-hash-mark-fraction-line) 0 var(--ruler1-bdw), transparent 0),
     linear-gradient(0deg, var(--ruler-hash-mark-main-line) 0 var(--ruler2-bdw), transparent 0);
-    background-repeat: repeat-x, repeat-x, repeat-y, repeat-y;
-    background-size: calc(var(--ruler-unit) * var(--ruler1-space) * var(--ruler-x)) var(--ruler1-h),
-    calc(var(--ruler-unit) * var(--ruler2-space) * var(--ruler-x)) var(--ruler2-h),
+  background-repeat: repeat-y, repeat-y;
+  background-size:
     var(--ruler1-h) calc(var(--ruler-unit) * var(--ruler1-space) * var(--ruler-y)),
     var(--ruler2-h) calc(var(--ruler-unit) * var(--ruler2-space) * var(--ruler-y));
 }
 
-.extract-colors-devtool .__ruler ul {
-    box-sizing: initial;
-    pointer-events: all;
-}
-
-/* Ruler Numbers */
-.extract-colors-devtool .ruler-x-ul,
-.extract-colors-devtool .ruler-y-ul {
-    color: var(--rulerNumbers);
-    display: flex;
-    font-size: var(--ruler-num-fontsize);
-    line-height: 1;
-    list-style: none;
-    margin: 0;
-    overflow: hidden;
-    padding: 0;
-    position: fixed;
-}
-
-.extract-colors-devtool .ruler-x-ul {
-    counter-reset: counter-x var(--counter-x-start);
-    height: var(--ruler2-h);
-    inset-block-start: 0;
-    inset-inline-start: calc(var(--ruler-unit) * var(--ruler2-space));
-    opacity: var(--ruler-x);
-    width: 100%;
-}
-
-.extract-colors-devtool .ruler-y-ul {
-    counter-reset: counter-y var(--counter-y-start);
-    flex-direction: column;
-    height: 100%;
-    inset-block-start: calc(var(--ruler-unit) * var(--ruler2-space));
-    inset-inline-start: 0;
-    opacity: var(--ruler-y);
-    width: var(--ruler2-h);
-    margin-top: var(--ruler-margin-top);
-}
-.extract-colors-devtool .ruler-x-ul:hover {
-    cursor: row-resize;
-}
-.extract-colors-devtool .ruler-y-ul:hover {
-    cursor: col-resize;
-}
-
-.extract-colors-devtool .ruler-x-ul li {
-    align-self: flex-end;
-}
-
-.extract-colors-devtool .ruler-x-ul li,
-.extract-colors-devtool .ruler-y-ul li {
-    flex: 0 0 calc(var(--ruler-unit) * var(--ruler2-space));
-    box-sizing: initial;
-}
-
-.extract-colors-devtool .ruler-x-ul li {
-    counter-increment: counter-x var(--ruler2-space);
-}
-.extract-colors-devtool .ruler-y-ul li {
-    counter-increment: counter-y var(--ruler2-space);
-}
-
-.extract-colors-devtool .ruler-y-ul li {
-    margin-left: 3px;
-}
-
-.extract-colors-devtool .ruler-x-ul li::after {
-    content: counter(counter-x) '';
-    line-height: 1;
-    padding-inline-start: var(--ruler-num-padding-line-start);
-}
-
-.extract-colors-devtool .ruler-y-ul li::after {
-    content: counter(counter-y) '';
-    display: block;
-    padding-inline-end: var(--ruler-num-padding-line-start);
-    transform: rotate(-90deg) translateY(-44px);
-    transform-origin: 100% 0;
-    text-align: end;
-    width: 47px;
-}
-
-.extract-colors-devtool .ruler-free-horizontal-line {
-    left: 0;
-    width: 100%;
-    height: 10px;
-    background: transparent;
-    position: absolute;
-    cursor: row-resize;
-    z-index: 2147483647;
-}
-
-.ruler-free-vertical-line {
-    width: 10px;
-    height: 100%;
-    background: transparent;
-    position: fixed;
-    z-index: 2147483647;
-    cursor: col-resize;
-    top: 0;
-}
-
-.extract-colors-devtool .ruler-free-horizontal-line::after {
-    content: ' ';
-    position: absolute;
-    background: var(--lineColor);
-    width: 100%;
-    height: var(--lineWidth);
-    top: 5px;
-}
-
-.extract-colors-devtool .ruler-free-vertical-line::before {
-    content: ' ';
-    position: absolute;
-    background: var(--lineColor);
-    width: var(--lineWidth);
-    height: 100vh;
-    top: 0;
-    left: 5px;
-}
-
-.extract-colors-devtool .ruler-free-horizontal-line .line-marker,
-.extract-colors-devtool .ruler-free-vertical-line .line-marker {
-    border: 0;
-    text-align: center;
-    display: none;
-    font-size: 14px;
-    background: var(--line-marker-bg);
-    color: var(--line-marker-color);
-    border-radius: 15px;
-    padding: 2px 5px;
-    min-width: 70px;
-    gap: 0.4em;
-    justify-content: center;
-    align-items: center;
-}
-
-.extract-colors-devtool .line-marker,
-.extract-colors-devtool .line-marker > * {
+.ruler-x-ul,
+.ruler-y-ul {
+  color: var(--ruler-numbers);
+  display: flex;
+  font-size: var(--ruler-num-fontsize);
+  line-height: 1;
+  list-style: none;
+  margin: 0;
+  overflow: hidden;
+  padding: 0;
+  position: fixed;
   user-select: none;
 }
 
-.extract-colors-devtool .ruler-free-horizontal-line .line-marker {
-    margin: 9px 0 0 20px;
-    position: relative;
-    width: fit-content;
-    top: -2px;
-    left: 5px;
+.ruler-x-ul {
+  counter-reset: counter-x var(--counter-x-start);
+  height: var(--ruler2-h);
+  inset-block-start: 0;
+  inset-inline-start: calc(var(--ruler-unit) * var(--ruler2-space));
+  opacity: var(--ruler-x);
+  width: 100%;
+  cursor: row-resize;
 }
 
-.extract-colors-devtool .ruler-free-vertical-line .line-marker {
-    margin: 9px 0 0 3px;
-    position: absolute;
-    bottom: 40px;
-    left: 4px;
+.ruler-y-ul {
+  counter-reset: counter-y var(--counter-y-start);
+  flex-direction: column;
+  height: 100%;
+  inset-block-start: calc(var(--ruler-unit) * var(--ruler2-space));
+  inset-inline-start: 0;
+  opacity: var(--ruler-y);
+  width: var(--ruler2-h);
+  margin-top: var(--ruler-margin-top);
+  cursor: col-resize;
 }
 
-.extract-colors-devtool .ruler-delete-line-btn {
-    border: 0;
-    width: 20px;
-    height: 20px;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    border-radius: 100%;
-    background: var(--line-marker-delete-btn-bg);
-    color: var(--line-marker-delete-btn-color);
-    cursor: pointer;
-}
-.extract-colors-devtool .ruler-delete-line-btn:hover {
-    background: var(--line-marker-delete-btn-hover-bg);
-    color: var(--line-marker-delete-btn-hover-color);
+.ruler-x-ul li {
+  align-self: flex-end;
+  counter-increment: counter-x var(--ruler2-space);
 }
 
-.marker-always-visible .ruler-free-horizontal-line .line-marker,
-.marker-always-visible .ruler-free-vertical-line .line-marker,
-.extract-colors-devtool .ruler-free-horizontal-line:hover .line-marker,
-.extract-colors-devtool .ruler-free-vertical-line:hover .line-marker {
-    display: flex;
+.ruler-x-ul li,
+.ruler-y-ul li {
+  flex: 0 0 calc(var(--ruler-unit) * var(--ruler2-space));
+  box-sizing: initial;
 }
-</style>
+
+.ruler-y-ul li {
+  counter-increment: counter-y var(--ruler2-space);
+  margin-left: 3px;
+}
+
+.ruler-x-ul li::after {
+  content: counter(counter-x) '';
+  line-height: 1;
+  padding-inline-start: var(--ruler-num-padding-line-start);
+}
+
+.ruler-y-ul li::after {
+  content: counter(counter-y) '';
+  display: block;
+  padding-inline-end: var(--ruler-num-padding-line-start);
+  transform: rotate(-90deg) translateY(-44px);
+  transform-origin: 100% 0;
+  text-align: end;
+  width: 47px;
+}
+
+.ruler-free-horizontal-line {
+  left: 0;
+  width: 100%;
+  height: 10px;
+  background: transparent;
+  position: absolute;
+  cursor: row-resize;
+  z-index: 2147483647;
+  pointer-events: auto;
+}
+
+.ruler-free-vertical-line {
+  width: 10px;
+  height: 100vh;
+  background: transparent;
+  position: fixed;
+  z-index: 2147483647;
+  cursor: col-resize;
+  top: 0;
+  pointer-events: auto;
+}
+
+.ruler-free-horizontal-line::after {
+  content: '';
+  position: absolute;
+  background: var(--lineColor);
+  width: 100%;
+  height: var(--lineWidth);
+  top: 5px;
+}
+
+.ruler-free-vertical-line::before {
+  content: '';
+  position: absolute;
+  background: var(--lineColor);
+  width: var(--lineWidth);
+  height: 100vh;
+  top: 0;
+  left: 5px;
+}
+
+.line-marker {
+  border: 0;
+  text-align: center;
+  display: none;
+  font-size: 12px;
+  background: var(--line-marker-bg);
+  color: var(--line-marker-color);
+  border-radius: 15px;
+  padding: 2px 6px;
+  min-width: 72px;
+  gap: 0.4em;
+  justify-content: center;
+  align-items: center;
+  user-select: none;
+}
+
+.ruler-free-horizontal-line .line-marker {
+  margin: 9px 0 0 20px;
+  position: relative;
+  width: fit-content;
+  top: -2px;
+  left: 5px;
+}
+
+.ruler-free-vertical-line .line-marker {
+  margin: 9px 0 0 3px;
+  position: absolute;
+  bottom: 40px;
+  left: 4px;
+}
+
+.ruler-delete-line-btn {
+  border: 0;
+  width: 18px;
+  height: 18px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  border-radius: 50%;
+  background: var(--line-marker-delete-btn-bg);
+  color: var(--line-marker-delete-btn-color);
+  cursor: pointer;
+  padding: 0;
+  font-size: 11px;
+  line-height: 1;
+}
+
+.ruler-delete-line-btn:hover,
+.ruler-delete-line-btn:focus-visible {
+  background: var(--line-marker-delete-btn-hover-bg);
+  color: var(--line-marker-delete-btn-hover-color);
+  outline: 2px solid var(--line-marker-delete-btn-color);
+}
+
+.marker-always-visible .line-marker,
+.ruler-free-horizontal-line:hover .line-marker,
+.ruler-free-vertical-line:hover .line-marker {
+  display: flex;
+}
 `;
 
-  const FREELINE_SIZE = 10;
-  const RULER_SIZE = 20;
+  let hostElement = null;
+  let shadowRoot = null;
+  let mainElement = null;
+  let rulerMainElement = null;
+  let linesMainElement = null;
+  let rulerUlX = null;
+  let rulerUlY = null;
+  let snapLineTopDiv = null;
+  let snapLineRightDiv = null;
+  let snapLineBottomDiv = null;
+  let snapLineLeftDiv = null;
 
-  const STORAGE_KEY_RULER_EXT_ENABLED = 'ruler-div-enabled';
-  const STORAGE_KEY_RULER_EXT_LINE_VISIBILITY = 'ruler-div-line-visibility';
-  const STORAGE_KEY_RULER_EXT_RULER_VISIBILITY = 'ruler-div-ruler-visibility';
-  const STORAGE_KEY_RULER_EXT_LINE_COLOR = 'ruler-div-line-color';
-  const STORAGE_KEY_RULER_EXT_LINE_WIDTH = 'ruler-div-line-width';
-
-  const crossIcon = `&#10005;`;
-  const DELETE_KEY = `Backspace`;
-
-  const messageHandlers = {
-    'ENABLE': (value, target) => enableRuler(value, target),
-    'TOGGLE_LINE_VISIBILITY': (value) => setLineVisibility(value),
-    'TOGGLE_RULER_VISIBILITY': (value) => toggleRulerVisibility(value),
-    'CLEAR': () => removeRulerLines(),
-    'CHANGE_COLOR': (value) => setLineColor(value),
-    'CHANGE_WIDTH': (value) => setLineWidth(value)
-  };
-
+  let listenersAttached = false;
+  let snapLinesVisible = true;
   let scrollY = window.scrollY;
-
-  let rulerLineElement = null;
   let clickedOnTopRuler = false;
   let clickedOnLeftRuler = false;
   let mouseDown = false;
   let targetElement = null;
+  let prevBodyUserSelect = null;
 
-  let mainElement;
-  let rulerMainElement;
-  let linesMainElement;
-  let rulerContainerHorizontalTop;
-  let rulerContainerVerticalLeft;
-  let rulerUlX;
-  let rulerUlY;
+  const mouse = { x: 0, y: 0 };
 
-  let _snapLinesVisible = true;
-  let snapLineTopDiv;
-  let snapLineRightDiv;
-  let snapLineBottomDiv;
-  let snapLineLeftDiv;
+  function isEditableTarget(target) {
+    if (!(target instanceof Element)) {
+      return false;
+    }
+    const tag = target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+      return true;
+    }
+    return target.isContentEditable;
+  }
 
+  function createEl(tag, classes = []) {
+    const el = document.createElement(tag);
+    for (const cls of classes) {
+      if (cls) {
+        el.classList.add(cls);
+      }
+    }
+    return el;
+  }
 
-  const mouse = {
-    x: 0,
-    y: 0,
-    startX: 0,
-    startY: 0,
-    initialX: 0,
-    initialY: 0
-  };
+  function populateTicks(ul, length) {
+    ul.replaceChildren();
+    const count = Math.max(1, Math.floor(length / COUNTER_INCREMENT));
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < count; i++) {
+      frag.appendChild(document.createElement('li'));
+    }
+    ul.appendChild(frag);
+  }
 
-
-  function isSnapperVisible() {
-    return _snapLinesVisible;
+  function onResize() {
+    if (!rulerUlX || !rulerUlY) {
+      return;
+    }
+    populateTicks(rulerUlX, window.innerWidth);
+    populateTicks(rulerUlY, window.innerHeight);
   }
 
   function setSnapperVisible(visible) {
-    _snapLinesVisible = visible;
-
-    const classAction = visible ? 'remove' : 'add';
+    snapLinesVisible = visible;
     const lines = [snapLineTopDiv, snapLineBottomDiv, snapLineLeftDiv, snapLineRightDiv];
-    lines.forEach(line => {
-      line.classList[classAction]('hidden');
-    });
-  }
-
-
-  function createListItemsX(rulerElementX, innerWidth) {
-    appendElements({
-      parent: rulerElementX,
-      elementCount: innerWidth / counterIncrement,
-      createElement: createListItem
-    });
-  }
-
-  function createListItemsY(rulerElementY, innerHeight) {
-    appendElements({
-      parent: rulerElementY,
-      elementCount: innerHeight / counterIncrement,
-      createElement: createListItem
-    });
-  }
-
-  function createListItemsXandY(event) {
-    const {innerWidth, innerHeight} = event.currentTarget;
-
-    rulerUlX.innerHTML = "";
-    rulerUlY.innerHTML = "";
-    createListItemsX(rulerUlX, innerWidth);
-    createListItemsY(rulerUlY, innerHeight);
-  }
-
-  function applyStyle(element, style) {
-    for (const property in style) {
-      element.style[property] = style[property];
-    }
-  }
-
-  function createElement(para) {
-    const element = document.createElement(para.elementTag);
-    for (const prop in para) {
-      if (prop === 'childNodes') {
-        para.childNodes.forEach(node => {
-          element.appendChild(node);
-        });
-
-      } else if (prop === 'attributes') {
-        para.attributes.forEach(attr => {
-          element.setAttribute(attr.key, attr.value);
-        });
-
-      } else if (prop === 'innerHTML') {
-        element.innerHTML = para.innerHTML;
-
-      } else if (prop === 'classList') {
-        for (const clazz of para.classList) {
-          clazz.split(" ")
-            .forEach(c => element.classList.add(c));
-        }
-
-      } else {
-        element[prop] = para[prop];
-      }
-    }
-    return element;
-  }
-
-
-  function isTopRulerArea(clientY) {
-    return clientY <= RULER_SIZE;
-  }
-
-  function isLeftRulerArea(clientX) {
-    return clientX <= RULER_SIZE;
-  }
-
-
-  function createLineMarkerWithDeleteButton(config) {
-    const {targetClassName, className, indicator, value, target} = config;
-    if (target.className === targetClassName) {
-      const element = createElement({
-        elementTag: 'div',
-        classList: [className],
-        innerHTML: `${indicator}: <span class="value">${value}</span>`
-      });
-
-      const crossElement = createElement({
-        elementTag: 'button',
-        classList: ['ruler-delete-line-btn'],
-        title: `${DELETE_KEY} + Click`,
-        innerHTML: crossIcon
-      });
-      element.addEventListener('click', (event) => {
-        const selector = (indicator === 'Y') ? '.ruler-free-horizontal-line' : '.ruler-free-vertical-line';
-        event.target.closest(selector).remove();
-      });
-      element.appendChild(crossElement);
-      target.innerHTML = '';
-      target.appendChild(element);
-    }
-  }
-
-
-  function updatePositionInPixel(element, key, value) {
-    return applyStyle(element, {
-      [key]: value + 'px',
-    });
-  }
-
-
-  function getStorage(key) {
-    return localStorage.getItem(key);
-  }
-
-  function setStorage(key, value) {
-    return localStorage.setItem(key, value);
-  }
-
-  function isNotNull(value) {
-    return value !== null;
-  }
-
-  function isNotUndefined(value) {
-    return value !== undefined && value !== 'undefined';
-  }
-
-
-  function setDisplay(element, value) {
-    element.style.display = (value === true) ? 'block' : 'none';
-  }
-
-  function enableRuler(value, element) {
-    setStorage(STORAGE_KEY_RULER_EXT_ENABLED, value);
-    if (isNotNull(value)) {
-      setDisplay(element, value === true);
-    }
-  }
-
-  function setLineVisibility(value) {
-    setStorage(STORAGE_KEY_RULER_EXT_LINE_VISIBILITY, value);
-    document.querySelectorAll('.__ext_ruler_line').forEach((element) => {
-      if (element) {
-        setDisplay(element, !value);
-      }
-    })
-  }
-
-  function toggleRulerVisibility(value) {
-    setStorage(STORAGE_KEY_RULER_EXT_RULER_VISIBILITY, value);
-    document
-      .querySelectorAll('.single-ruler-div')
-      .forEach((element) => {
-        if (element) {
-          setDisplay(element, !value);
-        }
-      });
-  }
-
-  function removeRulerLines() {
-    document
-      .querySelectorAll('.__ext_ruler_line')
-      .forEach((element) => {
-        if (element) {
-          element.remove();
-        }
-      });
-  }
-
-  function setLineColor(color) {
-    setStorage(STORAGE_KEY_RULER_EXT_LINE_COLOR, color);
-    if (isNotUndefined(color)) {
-      document.documentElement.style.setProperty('--lineColor', color);
-    }
-  }
-
-  function setLineWidth(width) {
-    setStorage(STORAGE_KEY_RULER_EXT_LINE_WIDTH, width);
-    if (isNotUndefined(width)) {
-      document.documentElement.style.setProperty('--lineWidth', width + 'px');
-    }
-  }
-
-  function determineRulersMode() {
-    const _rulersMode = getStorage(STORAGE_KEY_RULER_EXT_ENABLED);
-    if (_rulersMode === 'true') {
-      return 'block';
-    }
-    return 'none';
-  }
-
-  function applyLineColor() {
-    const lineColor = getStorage(STORAGE_KEY_RULER_EXT_LINE_COLOR);
-    if (isNotUndefined(lineColor)) document.documentElement.style.setProperty('--lineColor', lineColor);
-  }
-
-  function applyLineWidth() {
-    const lineWidth = getStorage(STORAGE_KEY_RULER_EXT_LINE_WIDTH);
-    if (isNotUndefined(lineWidth) && isNotNull(lineWidth)) {
-      document.documentElement.style.setProperty('--lineWidth', lineWidth + 'px');
-    }
-  }
-
-
-  function handleMessage(message, target) {
-    const {type, value} = message;
-    const handler = messageHandlers[type];
-
-    if (handler) {
-      handler(value, target);
-      return true;
-    }
-    return false;
-  }
-
-
-  function saveMousePosition(ev) {
-    const {clientX, clientY} = ev
-    mouse.x = clientX;
-    mouse.y = Math.round(clientY);
-  }
-
-
-  function onRulerXClick() {
-    mouse.startX = mouse.x;
-    mouse.startY = mouse.y;
-    createHorizontalRulerFreeLine(mouse.y);
-  }
-
-  function onRulerYClick() {
-    mouse.startX = mouse.x;
-    mouse.startY = mouse.y;
-    createVerticalRulerFreeLine(mouse.x);
-  }
-
-  function onMouseMoveAfterTopRulerClicked(event) {
-    saveMousePosition(event);
-    if (clickedOnTopRuler && rulerLineElement !== null) {
-      updatePositionInPixel(rulerLineElement, 'top', mouse.y);
-      updateRulerMarkerValue(targetElement, mouse.y + RULER_SIZE / 4 - 1);
-    }
-  }
-
-  function onMouseMoveAfterLeftRulerClicked(event) {
-    saveMousePosition(event);
-    if (clickedOnLeftRuler && rulerLineElement !== null) {
-      updatePositionInPixel(rulerLineElement, 'left', mouse.x);
-      updateRulerMarkerValue(targetElement, mouse.x + RULER_SIZE / 4);
-    }
-  }
-
-  function updateRulerMarkerValue(rulerLineElement, value) {
-    const valueEle = rulerLineElement.querySelector('.value');
-    if (valueEle) {
-      valueEle.innerText = value;
-    }
-  }
-
-  function moveTargetElement(event) {
-    saveMousePosition(event);
-    if (targetElement) {
-      if (clickedOnTopRuler) {
-        // Free horizontal line is dragged:
-        const y = Math.round(mouse.y + scrollY);
-        updatePositionInPixel(targetElement, 'top', y);
-        updateRulerMarkerValue(targetElement, 1 + y + +RULER_SIZE / 4);
-
-      } else if (clickedOnLeftRuler) {
-        updatePositionInPixel(targetElement, 'left', mouse.x);
-        updateRulerMarkerValue(targetElement, mouse.x + RULER_SIZE / 4);
+    for (const line of lines) {
+      if (line) {
+        line.classList.toggle('hidden', !visible);
       }
     }
   }
 
-  function onMouseDown(e) {
-    const {clientY, clientX} = e;
-    mouseDown = true;
-    saveMousePosition(e);
+  function updateRulerMarkerValue(lineEl, value) {
+    const valueEl = lineEl?.querySelector('.value');
+    if (valueEl) {
+      valueEl.textContent = String(Math.round(value));
+    }
+  }
 
-    if (isTopRulerArea(clientY)) {
-      clickedOnTopRuler = true;
-      onRulerXClick(e);
+  function createLineMarker(lineEl, indicator, value) {
+    const marker = createEl('div', ['line-marker']);
+    const labelSpan = document.createElement('span');
+    labelSpan.textContent = `${indicator}: `;
+    const valueSpan = createEl('span', ['value']);
+    valueSpan.textContent = String(Math.round(value));
 
-    } else if (isLeftRulerArea(clientX)) {
+    const deleteBtn = createEl('button', ['ruler-delete-line-btn']);
+    deleteBtn.type = 'button';
+    deleteBtn.title = 'Delete / Backspace + Click';
+    deleteBtn.setAttribute('aria-label', `Remove ${indicator === 'Y' ? 'horizontal' : 'vertical'} guide line`);
+    deleteBtn.textContent = '\u2715';
+    deleteBtn.addEventListener('mousedown', (evt) => {
+      evt.stopPropagation();
+    });
+    deleteBtn.addEventListener('click', (evt) => {
+      evt.stopPropagation();
+      lineEl.remove();
+    });
+
+    marker.append(labelSpan, valueSpan, deleteBtn);
+    lineEl.replaceChildren(marker);
+  }
+
+  function createVerticalFreeLine(x) {
+    const lineEl = createEl('div', ['ruler-free-vertical-line', '__ext_ruler_line']);
+    lineEl.style.left = `${x}px`;
+
+    lineEl.addEventListener('mousedown', (evt) => {
+      evt.stopPropagation();
+      targetElement = lineEl;
       clickedOnLeftRuler = true;
-      onRulerYClick(e);
+      clickedOnTopRuler = false;
+      mouseDown = true;
+    });
 
-    } else if (isSnapperVisible()) {
+    createLineMarker(lineEl, 'X', x + FREELINE_SIZE / 2);
+    linesMainElement.appendChild(lineEl);
+    targetElement = lineEl;
+    return lineEl;
+  }
+
+  function createHorizontalFreeLine(y) {
+    const lineEl = createEl('div', ['ruler-free-horizontal-line', '__ext_ruler_line']);
+    lineEl.style.top = `${y}px`;
+
+    lineEl.addEventListener('mousedown', (evt) => {
+      evt.stopPropagation();
+      targetElement = lineEl;
+      clickedOnTopRuler = true;
+      clickedOnLeftRuler = false;
+      mouseDown = true;
+    });
+
+    createLineMarker(lineEl, 'Y', y + FREELINE_SIZE / 2);
+    linesMainElement.appendChild(lineEl);
+    targetElement = lineEl;
+    return lineEl;
+  }
+
+  function convertSnapToRulerLine() {
+    if (!snapLineTopDiv || !snapLineBottomDiv || !snapLineLeftDiv || !snapLineRightDiv) {
+      return;
+    }
+    const offset = FREELINE_SIZE / 2;
+    createHorizontalFreeLine(snapLineTopDiv.getBoundingClientRect().top - offset + scrollY);
+    createHorizontalFreeLine(snapLineBottomDiv.getBoundingClientRect().top - offset + scrollY);
+    createVerticalFreeLine(snapLineLeftDiv.getBoundingClientRect().left - offset);
+    createVerticalFreeLine(snapLineRightDiv.getBoundingClientRect().left - offset);
+    targetElement = null;
+    setSnapperVisible(false);
+  }
+
+  function moveSnapLines(target) {
+    if (!snapLinesVisible || !(target instanceof Element)) {
+      return;
+    }
+    if (target === hostElement || hostElement.contains(target)) {
+      return;
+    }
+    const { left, top, width, height } = target.getBoundingClientRect();
+    snapLineLeftDiv.style.left = `${left}px`;
+    snapLineRightDiv.style.left = `${left + width}px`;
+    snapLineTopDiv.style.top = `${top}px`;
+    snapLineBottomDiv.style.top = `${top + height}px`;
+  }
+
+  function saveMousePosition(evt) {
+    mouse.x = Math.round(evt.clientX);
+    mouse.y = Math.round(evt.clientY);
+  }
+
+  function onMouseDown(evt) {
+    if (evt.button !== 0) {
+      return;
+    }
+    saveMousePosition(evt);
+    mouseDown = true;
+
+    if (evt.clientY <= RULER_SIZE) {
+      evt.preventDefault();
+      clickedOnTopRuler = true;
+      clickedOnLeftRuler = false;
+      if (prevBodyUserSelect === null) {
+        prevBodyUserSelect = document.body.style.userSelect;
+        document.body.style.userSelect = 'none';
+      }
+      createHorizontalFreeLine(mouse.y + scrollY - FREELINE_SIZE / 2);
+    } else if (evt.clientX <= RULER_SIZE) {
+      evt.preventDefault();
+      clickedOnLeftRuler = true;
+      clickedOnTopRuler = false;
+      if (prevBodyUserSelect === null) {
+        prevBodyUserSelect = document.body.style.userSelect;
+        document.body.style.userSelect = 'none';
+      }
+      createVerticalFreeLine(mouse.x - FREELINE_SIZE / 2);
+    } else if (snapLinesVisible && evt.target !== hostElement) {
       convertSnapToRulerLine();
     }
   }
 
-
-  function onScroll(event) {
-    scrollY = window.scrollY;
-
-    const modY = (scrollY % counterIncrement);
-    const startY = Math.floor(scrollY / counterIncrement);
-    const marginTop = -modY;
-
-    rulerMainElement.style.setProperty("--ruler-container-horizontal-top-pos", `${scrollY}px`);
-    rulerMainElement.style.setProperty("--counter-y-start", startY * counterIncrement);
-    rulerMainElement.style.setProperty("--ruler-margin-top", `${marginTop}px`);
-  }
-
-  function initDocumentListener() {
-    document.addEventListener('mousemove', onMouseMove);
-    document.addEventListener('mouseup', onMouseUp);
-    document.addEventListener('keydown', onKeyDown);
-    document.addEventListener('mousedown', onMouseDown);
-    document.addEventListener("scroll", onScroll);
-  }
-
-
-  function moveSnapLines(target) {
-    if (!target.closest('.extract-colors-devtool')) {
-      const {left, top, width, height} = target.getBoundingClientRect();
-      const absoluteX = left + window.scrollX;
-      const absoluteY = top;
-
-      applyStyle(snapLineLeftDiv, {
-        left: `${absoluteX}px`
-      });
-      applyStyle(snapLineRightDiv, {
-        left: `${absoluteX + width}px`
-      });
-      applyStyle(snapLineTopDiv, {
-        top: `${absoluteY}px`
-      });
-      applyStyle(snapLineBottomDiv, {
-        top: `${absoluteY + height}px`
-      });
-    }
-  }
-
-  function convertSnapToRulerLine() {
-    const offset = FREELINE_SIZE / 2;
-    createHorizontalRulerFreeLine(snapLineTopDiv.getBoundingClientRect().top - offset + scrollY);
-    createHorizontalRulerFreeLine(snapLineBottomDiv.getBoundingClientRect().top - offset + scrollY);
-    createVerticalRulerFreeLine(snapLineLeftDiv.getBoundingClientRect().left - offset);
-    createVerticalRulerFreeLine(snapLineRightDiv.getBoundingClientRect().left - offset);
-
-    setSnapperVisible(false);
-  }
-
-  function createVerticalRulerFreeLine(x) {
-    rulerLineElement = createElement({
-      elementTag: 'div',
-      classList: ['ruler-free-vertical-line']
-    });
-
-    applyStyle(rulerLineElement, {
-      left: x + 'px',
-    });
-    targetElement = rulerLineElement;
-
-    rulerLineElement.addEventListener('mousedown', (event) => {
-      targetElement = event.target
-      clickedOnLeftRuler = true
-    });
-
-    createLineMarkerWithDeleteButton({
-      targetClassName: 'ruler-free-vertical-line',
-      className: 'line-marker',
-      indicator: 'X',
-      value: x,
-      target: rulerLineElement,
-    });
-
-    //rulerMainElement.append(rulerLineElement);
-    linesMainElement.append(rulerLineElement);
-  }
-
-  function createHorizontalRulerFreeLine(y) {
-    rulerLineElement = createElement({
-      elementTag: 'div',
-      classList: ['ruler-free-horizontal-line'],
-    });
-    applyStyle(rulerLineElement, {
-      top: y + 'px',
-    });
-    targetElement = rulerLineElement
-    rulerLineElement.addEventListener('mousedown', (event) => {
-      targetElement = event.target;
-      clickedOnTopRuler = true;
-    });
-    linesMainElement.append(rulerLineElement);
-
-    createLineMarkerWithDeleteButton({
-      targetClassName: 'ruler-free-horizontal-line',
-      className: 'line-marker',
-      indicator: 'Y',
-      value: y,
-      target: rulerLineElement,
-    });
-  }
-
-
   function onMouseMove(evt) {
-    const target = evt.target;
-
+    saveMousePosition(evt);
     if (targetElement) {
-      // we are dragging a line:
-      moveTargetElement(evt);
-
-    } else if (clickedOnTopRuler) {
-      onMouseMoveAfterTopRulerClicked(evt);
-
-    } else if (clickedOnLeftRuler) {
-      onMouseMoveAfterLeftRulerClicked(evt);
-
+      if (clickedOnTopRuler) {
+        const y = Math.round(mouse.y + scrollY - FREELINE_SIZE / 2);
+        targetElement.style.top = `${y}px`;
+        updateRulerMarkerValue(targetElement, y + FREELINE_SIZE / 2);
+      } else if (clickedOnLeftRuler) {
+        const x = Math.round(mouse.x - FREELINE_SIZE / 2);
+        targetElement.style.left = `${x}px`;
+        updateRulerMarkerValue(targetElement, x + FREELINE_SIZE / 2);
+      }
     } else {
-      moveSnapLines(target);
+      moveSnapLines(evt.target);
     }
   }
 
-  function onMouseUp(_evt) {
+  function resetDragState() {
     clickedOnTopRuler = false;
     clickedOnLeftRuler = false;
     mouseDown = false;
     targetElement = null;
-    document.body.style.userSelect = 'auto';
-    document.body.style.cursor = 'auto';
+    if (prevBodyUserSelect !== null) {
+      document.body.style.userSelect = prevBodyUserSelect;
+      prevBodyUserSelect = null;
+    }
+  }
+
+  function onMouseUp() {
+    resetDragState();
+  }
+
+  function onScroll() {
+    scrollY = window.scrollY;
+    const modY = scrollY % COUNTER_INCREMENT;
+    const startY = Math.floor(scrollY / COUNTER_INCREMENT);
+    mainElement.style.setProperty('--counter-y-start', String(startY * COUNTER_INCREMENT));
+    mainElement.style.setProperty('--ruler-margin-top', `${-modY}px`);
   }
 
   function onKeyDown(evt) {
-    const {key, code} = evt;
-
-    if (debugging) {
-      console.log(`key: "${key}", code: ${code}`, evt);
+    if (isEditableTarget(evt.target)) {
+      return;
     }
-    if (handleKeyEvent(key, code, mouseDown)) {
+    const { key, code } = evt;
+
+    if (DELETE_KEYS.has(key) && targetElement) {
+      targetElement.remove();
+      targetElement = null;
+      evt.stopPropagation();
+      return;
+    }
+    if (snapLinesVisible && code === 'Enter') {
+      convertSnapToRulerLine();
+      evt.stopPropagation();
+      return;
+    }
+    if (key === 'Escape' && snapLinesVisible) {
+      setSnapperVisible(false);
+      evt.stopPropagation();
+      return;
+    }
+    if (key === 's') {
+      setSnapperVisible(!snapLinesVisible);
+      evt.stopPropagation();
+      return;
+    }
+    if (key === 'h') {
+      createHorizontalFreeLine(mouse.y + scrollY - FREELINE_SIZE / 2);
+      targetElement = null;
+      evt.stopPropagation();
+      return;
+    }
+    if (key === 'v') {
+      createVerticalFreeLine(mouse.x - FREELINE_SIZE / 2);
+      targetElement = null;
+      evt.stopPropagation();
+      return;
+    }
+    if (key === 'm') {
+      mainElement.classList.toggle('marker-always-visible');
       evt.stopPropagation();
     }
   }
 
-  function handleKeyEvent(key, code, mouseDown) {
-    if (key === DELETE_KEY && targetElement) {
-      targetElement.remove();
-      return true;
+  function attachListeners() {
+    if (listenersAttached) {
+      return;
     }
-    if (isSnapperVisible() && code === "Enter") {
-      convertSnapToRulerLine();
-      return true;
-    }
-    if (key === "s") {
-      setSnapperVisible(!isSnapperVisible());
-      return true;
-    }
-    if (mouseDown && key === "h") {
-      createHorizontalRulerFreeLine(mouse.y);
-      return true;
-    }
-    if (mouseDown && key === "v") {
-      createVerticalRulerFreeLine(mouse.x);
-      return true;
-    }
-    if (key === "m") {
-      toggleMarkerVisibility();
-      return true;
-    }
-    return false;
+    document.addEventListener('mousemove', onMouseMove);
+    document.addEventListener('mouseup', onMouseUp);
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onResize, { passive: true });
+    listenersAttached = true;
   }
 
+  function detachListeners() {
+    if (!listenersAttached) {
+      return;
+    }
+    document.removeEventListener('mousemove', onMouseMove);
+    document.removeEventListener('mouseup', onMouseUp);
+    document.removeEventListener('keydown', onKeyDown);
+    document.removeEventListener('mousedown', onMouseDown);
+    window.removeEventListener('scroll', onScroll);
+    window.removeEventListener('resize', onResize);
+    listenersAttached = false;
+    resetDragState();
+  }
 
-  function toggleMarkerVisibility(){
-    const classList = rulerMainElement.classList;
-    if (classList.contains('marker-always-visible')) {
-      classList.remove('marker-always-visible');
+  function enableRuler(enabled) {
+    const active = Boolean(enabled);
+    window.__extractColorsRulerActive = active;
+    if (rulerMainElement) {
+      rulerMainElement.style.display = active ? 'block' : 'none';
+    }
+    if (linesMainElement) {
+      linesMainElement.style.display = active ? 'block' : 'none';
+    }
+    if (active) {
+      onScroll();
+      onResize();
+      attachListeners();
     } else {
-      classList.add('marker-always-visible');
+      detachListeners();
     }
   }
 
-
-  function createListItem() {
-    return document.createElement('li');
-  }
-
-  function appendElements({ parent, elementCount, createElement }) {
-    Array(Math.floor(elementCount))
-      .fill(undefined)
-      .map(createElement)
-      .forEach(element => parent.appendChild(element));
-  }
-
-  function appendElement(target, element){
-    target.appendChild(element);
-    return element;
-  }
-
-  function createSubLines(snapLineType) {
-    return appendElement(rulerMainElement, createElement({
-      elementTag: 'div',
-      classList: [`snap-line-${snapLineType} snap-line-div`]
-    }));
-  }
-
-  function createSnapperLines() {
-    snapLineTopDiv = createSubLines('horizontal snap-line-top');
-    snapLineBottomDiv = createSubLines('horizontal snap-line-bottom');
-    snapLineLeftDiv = createSubLines('vertical snap-line-left');
-    snapLineRightDiv = createSubLines('vertical snap-line-right');
-  }
-
-
-  function init(document) {
-    const {innerWidth, innerHeight} = window;
-
-    mainElement = createElement({
-      elementTag: 'div',
-      classList: ['extract-colors-devtool', 'main-div'],
-      innerHTML: CSS_TO_INJECT
-    });
-    rulerMainElement = createElement({
-      elementTag: 'div',
-      classList: [ 'ruler-main-div'],
-      //innerHTML: CSS_TO_INJECT
-    });
-    linesMainElement = createElement({
-      elementTag: 'div',
-      classList: [ 'lines-main-div'],
-      //innerHTML: CSS_TO_INJECT
-    });
-    mainElement.appendChild(rulerMainElement);
-    mainElement.appendChild(linesMainElement);
-
-    applyStyle(rulerMainElement, {
-      display: determineRulersMode(),
-    });
-
-    rulerContainerHorizontalTop = createElement({
-      elementTag: 'div',
-      classList: ['ruler-container-horizontal-top single-ruler-div'],
-    });
-
-    const rulerContainerOuterY = createElement({
-      elementTag: 'div',
-      classList: ['ruler-container-vertical-left-outer-div'],
-    });
-    rulerContainerVerticalLeft = createElement({
-      elementTag: 'div',
-      classList: ['ruler-container-vertical-left single-ruler-div'],
-    });
-
-    rulerUlX = createElement({
-      elementTag: 'ul',
-      classList: ['ruler-x-ul'],
-    });
-
-    rulerUlY = createElement({
-      elementTag: 'ul',
-      classList: ['ruler-y-ul'],
-    });
-
-    createListItemsX(rulerUlX, innerWidth);
-    createListItemsY(rulerUlY, innerHeight);
-
-    rulerContainerVerticalLeft.append(rulerUlY);
-    rulerContainerHorizontalTop.append(rulerUlX);
-
-    rulerMainElement.append(rulerContainerHorizontalTop);
-    rulerMainElement.append(rulerContainerOuterY);
-    rulerContainerOuterY.append(rulerContainerVerticalLeft);
-
-    document.body.appendChild(mainElement);
-    window.addEventListener('resize', createListItemsXandY);
-
-    applyLineColor();
-    applyLineWidth();
-
-    chrome.runtime.onMessage
-      .addListener((message, _sender, _response) => {
-        if (debugging) {
-          console.log("message:", message);
-        }
-        return handleMessage(message, rulerMainElement);
-      });
-
-    handleMessage({
-      type: 'ENABLE',
-      value: true
-    }, rulerMainElement);
-
-    initDocumentListener();
-    createSnapperLines();
-    if (debugging) {
-      setSnapperVisible(false);
+  function removeRulerLines() {
+    if (linesMainElement) {
+      linesMainElement.replaceChildren();
     }
   }
 
-  if (document) {
-    init(document);
+  function init() {
+    hostElement = document.createElement('div');
+    hostElement.id = 'extract-colors-devtool-ruler-host';
+    shadowRoot = hostElement.attachShadow({ mode: 'open' });
+
+    const styleEl = document.createElement('style');
+    styleEl.textContent = RULER_CSS;
+    shadowRoot.appendChild(styleEl);
+
+    mainElement = createEl('div', ['extract-colors-devtool']);
+    rulerMainElement = createEl('div', ['ruler-main-div']);
+    linesMainElement = createEl('div', ['lines-main-div']);
+
+    const rulerContainerHorizontalTop = createEl('div', ['ruler-container-horizontal-top', 'single-ruler-div']);
+    const rulerContainerOuterY = createEl('div', ['ruler-container-vertical-left-outer-div']);
+    const rulerContainerVerticalLeft = createEl('div', ['ruler-container-vertical-left', 'single-ruler-div']);
+
+    rulerUlX = createEl('ul', ['ruler-x-ul']);
+    rulerUlY = createEl('ul', ['ruler-y-ul']);
+
+    populateTicks(rulerUlX, window.innerWidth);
+    populateTicks(rulerUlY, window.innerHeight);
+
+    rulerContainerHorizontalTop.appendChild(rulerUlX);
+    rulerContainerVerticalLeft.appendChild(rulerUlY);
+    rulerContainerOuterY.appendChild(rulerContainerVerticalLeft);
+
+    snapLineTopDiv = createEl('div', ['snap-line-horizontal', 'snap-line-top', 'snap-line-div']);
+    snapLineBottomDiv = createEl('div', ['snap-line-horizontal', 'snap-line-bottom', 'snap-line-div']);
+    snapLineLeftDiv = createEl('div', ['snap-line-vertical', 'snap-line-left', 'snap-line-div']);
+    snapLineRightDiv = createEl('div', ['snap-line-vertical', 'snap-line-right', 'snap-line-div']);
+
+    rulerMainElement.append(
+      rulerContainerHorizontalTop,
+      rulerContainerOuterY,
+      snapLineTopDiv,
+      snapLineBottomDiv,
+      snapLineLeftDiv,
+      snapLineRightDiv
+    );
+
+    mainElement.append(rulerMainElement, linesMainElement);
+    shadowRoot.appendChild(mainElement);
+    document.documentElement.appendChild(hostElement);
+
+    chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+      if (!message || typeof message !== 'object') {
+        return false;
+      }
+      if (message.type === 'ENABLE') {
+        enableRuler(message.value);
+        sendResponse({ active: window.__extractColorsRulerActive });
+        return false;
+      }
+      if (message.type === 'CLEAR') {
+        removeRulerLines();
+        sendResponse({ cleared: true });
+        return false;
+      }
+      if (message.type === 'CHANGE_COLOR' && typeof message.value === 'string') {
+        mainElement.style.setProperty('--lineColor', message.value);
+        sendResponse({ ok: true });
+        return false;
+      }
+      if (message.type === 'CHANGE_WIDTH' && Number.isFinite(Number(message.value))) {
+        mainElement.style.setProperty('--lineWidth', `${Number(message.value)}px`);
+        sendResponse({ ok: true });
+        return false;
+      }
+      return false;
+    });
+
+    enableRuler(true);
+  }
+
+  if (document?.documentElement) {
+    init();
   }
 }
-

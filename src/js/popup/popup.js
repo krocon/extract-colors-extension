@@ -1,665 +1,628 @@
-import {initRuler, toogleRulerVisibility} from './ruler.js';
+import { initRuler, toggleRulerVisibility } from './ruler.js';
 import {
+  buildExportableColorsHtml,
   createColorImage,
   createColorImageCanvas,
   getUniqColors,
-  renderColors,
   renderColorsOnDiv,
   scrapColors
-} from "./colors.js";
-import {cleanPage} from "./cleaner.js";
-import {toggleDesignMode} from "./design-mode.js";
-import {updateWindow, windowSizes} from "./resizer.js";
-import {CaptureUtil} from "./screen-capture.js";
-import {prepareClearCachePanel} from "./clean-cache.js";
+} from './colors.js';
+import { convertHexToRGB } from './color-converter.js';
+import { cleanPage } from './cleaner.js';
+import { getDesignMode, toggleDesignMode } from './design-mode.js';
+import { getActiveDisplayWorkArea, updateWindow, windowSizes } from './resizer.js';
+import { CaptureUtil } from './screen-capture.js';
+import { prepareClearCachePanel } from './clean-cache.js';
+import {
+  copyTextWithFeedback,
+  escapeHtml,
+  isUrlAllowed,
+  setStatusMessage
+} from './utils.js';
 
-// main actions:
-const btnRescan = document.querySelector(".rescan-btn");
-const btnEyeDropper = document.querySelector(".eyedropper-btn");
-const btnCopyCustomProperties = document.querySelector(".copy-custom-properties-btn");
-const btnRuler = document.querySelector(".ruler-btn");
-const btnShowCaptureScreen = document.querySelector(".show-capture-screen-btn");
+// Main tool buttons
+const btnRescan = document.querySelector('.rescan-btn');
+const btnEyeDropper = document.querySelector('.eyedropper-btn');
+const btnCopyCustomProperties = document.querySelector('.copy-custom-properties-btn');
+const btnRuler = document.querySelector('.ruler-btn');
+const btnShowCaptureScreen = document.querySelector('.show-capture-screen-btn');
+const btnCleaner = document.querySelector('.cleaner-btn');
+const btnToggleDesignMode = document.querySelector('.toggle-designmode-btn');
+const btnResizer = document.querySelector('.resizer-btn');
+const btnShowClearCache = document.querySelector('.show-clear-cache-btn');
+const btnToggleTheme = document.querySelector('.toggle-theme-btn');
+const btnAbout = document.querySelector('.show-about-btn');
 
-const btnCleaner = document.querySelector(".cleaner-btn");
-const btnToggleDesignMode = document.querySelector(".toggle-designmode-btn");
-const btnResizer = document.querySelector(".resizer-btn");
-const btnShowClearCache = document.querySelector(".show-clear-cache-btn");
+// Color action buttons
+const btnCopyImage = document.querySelector('.copy-img-btn');
+const btnCopyValues = document.querySelector('.copy-values-btn');
+const btnCopyHtml = document.querySelector('.copy-html-btn');
+const downLoadImgLink = document.querySelector('.download-img-a');
 
-// light / dark
-const btnToggleTheme = document.querySelector(".toggle-theme-btn");
+// Panels
+const divActions = document.querySelector('.actions-div');
+const divPalette = document.querySelector('.palette-div');
+const divResizer = document.querySelector('.resizer-div');
+const divClearCache = document.querySelector('.clear-cache-div');
+const divAbout = document.querySelector('.about-div');
+const divPickerHistory = document.querySelector('.picker-div');
+const divRuler = document.querySelector('.ruler-div');
+const divScreenCapture = document.querySelector('.screen-capture-div');
+const divDummy = document.querySelector('.dummy-div');
 
-
-// color actions:
-const btnCopyImage = document.querySelector(".copy-img-btn");
-const btnCopyValues = document.querySelector(".copy-values-btn");
-const btnCopyHtml = document.querySelector(".copy-html-btn");
-
-// about:
-const btnAbout = document.querySelector(".show-about-btn");
-
-// divs:
-const divText = document.querySelector(".text-div");
-
-const divActions = document.querySelector(".actions-div");
-const divPalette = document.querySelector(".palette-div");
-const divResizer = document.querySelector(".resizer-div");
-const divClearCache = document.querySelector(".clear-cache-div");
-const divAbout = document.querySelector(".about-div");
-const divPickerHistory = document.querySelector(".picker-div");
-const divRuler = document.querySelector(".ruler-div");
-const divScreenCapture = document.querySelector(".screen-capture-div");
-const divDummy = document.querySelector(".dummy-div");
 const mainDivs = [
-  divPalette, divResizer, divPickerHistory, divDummy, divRuler, divClearCache, divScreenCapture, divAbout
+  divPalette,
+  divResizer,
+  divPickerHistory,
+  divDummy,
+  divRuler,
+  divClearCache,
+  divScreenCapture,
+  divAbout
 ];
-const downLoadImgLink = document.querySelector(".download-img-a");
 
+// Screen capture controls
 const inputRemoveAds = document.querySelector('input[name="removeAds"]');
 const selectMaxHeight = document.querySelector('select[name="maxHeight"]');
 const selectFormat = document.querySelector('select[name="format"]');
 const selectQuality = document.querySelector('select[name="quality"]');
 const inputQuality = document.querySelector('.input-quality');
-const btnCaptureScreen = document.querySelector(".do-capture-btn");
+const btnCaptureScreen = document.querySelector('.do-capture-btn');
 
+const PICKER_SESSION_KEY = 'pickerHistory';
+const systemThemeMedia = window.matchMedia('(prefers-color-scheme: dark)');
 
-
-
-let data = {
-  currentTheme: 'light',
+const settings = {
+  currentTheme: null,
   visibleOnly: true
 };
-let displayInfo = [];
-let capturingOptions = {
+
+const capturingOptions = {
   removeAds: false,
   maxHeight: 29696,
   format: 'png',
   quality: 92
 };
 
-const pickerHistory = [];
-
-let currentWindow;
-let windowId;
-let currentTab;
-let grabbedData = {};
+let pickerHistory = [];
+let windowId = null;
+let currentTab = null;
+let grabbedData = { cssCustomProperties: {}, extractedColors: [] };
 let currentColors = [];
+let boundsListenerRegistered = false;
 
-
-
-function saveDataToSyncStorage() {
-  chrome.storage.sync.set(data);
-}
-
-
-function setLabelText(s, animation) {
-  divText.innerText = s;
-  if (s) {
-    if (!animation) {
-      animation = 'animate__flash';
-    }
-    divText.className = 'text-div';
-    setTimeout(() => {
-      divText.classList.add("animate__animated");
-      divText.classList.add(animation);
-    }, 20);
+async function saveSettings() {
+  try {
+    await chrome.storage.sync.set({
+      currentTheme: settings.currentTheme,
+      visibleOnly: settings.visibleOnly
+    });
+  } catch (err) {
+    console.warn('Could not save settings:', err);
   }
 }
 
-
-
-
-const onGrabColorsButtonClicked = (tabId) => {
-  setLabelText('');
-  showDiv(divPalette);
-  scrapColors(currentTab.id).then(data => {
-    grabbedData = data;
-    const colors = getUniqColors(
-      data
-        .extractedColors
-        .filter(
-          item => !data.visibleOnly || item.visible
-        )
-        .map(item => item.bgColor)
-        .concat(
-          data.extractedColors
-            .map(item => item.color)
-        )
-    ).sort((a, b) => a.sum - b.sum);
-
-    currentColors = [...colors];
-    renderColorsOnDiv(currentColors, divPalette);
-    downLoadImgLink.setAttribute('href', createColorImage(colors));
-  });
+async function savePickerHistory() {
+  try {
+    if (chrome.storage?.session) {
+      await chrome.storage.session.set({ [PICKER_SESSION_KEY]: pickerHistory });
+    }
+  } catch (err) {
+    console.warn('Could not persist picker history:', err);
+  }
 }
 
-
-
-
-
-/**
- * Updates the HTML attribute 'data-theme' based on the current theme and toggles the icon on a button element.
- *
- * @return {undefined}
- */
-function updateHtmlDataThemeAttributeAndToggleIcon() {
-  btnToggleTheme.classList.remove('if');
-  btnToggleTheme.classList.remove('else');
-  btnToggleTheme.classList.add((data.currentTheme === 'dark') ? 'if' : 'else');
-
-  document.querySelector('html').setAttribute('data-theme', data.currentTheme);
+async function loadPickerHistory() {
+  try {
+    if (chrome.storage?.session) {
+      const res = await chrome.storage.session.get(PICKER_SESSION_KEY);
+      if (Array.isArray(res?.[PICKER_SESSION_KEY])) {
+        pickerHistory = res[PICKER_SESSION_KEY];
+      }
+    }
+  } catch (err) {
+    console.warn('Could not load picker history:', err);
+  }
 }
 
+function getEffectiveTheme() {
+  if (settings.currentTheme === 'light' || settings.currentTheme === 'dark') {
+    return settings.currentTheme;
+  }
+  return systemThemeMedia.matches ? 'dark' : 'light';
+}
 
+function updateThemeUi() {
+  const effectiveTheme = getEffectiveTheme();
+  btnToggleTheme.classList.toggle('if', effectiveTheme === 'dark');
+  btnToggleTheme.classList.toggle('else', effectiveTheme !== 'dark');
+
+  if (settings.currentTheme === 'light' || settings.currentTheme === 'dark') {
+    document.documentElement.setAttribute('data-theme', settings.currentTheme);
+  } else {
+    document.documentElement.removeAttribute('data-theme');
+  }
+}
 
 function renderCSSCustomPropertyMap() {
-  const buf = [];
-  const map = grabbedData.cssCustomProperties;
+  const map = grabbedData?.cssCustomProperties || {};
   const keys = Object.keys(map).sort();
+  const buf = [];
   for (const key of keys) {
     const rules = map[key];
     buf.push(`${key} {`);
-    const rulesKeys = Object.keys(rules).sort();
-    for (const rk of rulesKeys) {
-      buf.push('  ' + rk + ': ' + rules[rk] + ';')
+    for (const rk of Object.keys(rules).sort()) {
+      buf.push(`  ${rk}: ${rules[rk]};`);
     }
     buf.push('}');
   }
   return buf.join('\n');
 }
 
-const ALLOWED_URL_PATTERNS = ['http://*/*', 'https://*/*', 'ftp://*/*', 'file://*/*'];
-const DISALLOWED_URL_REGEX = [/^https?:\/\/chrome.google.com\/.*$/];
-
-
-
-function isUrlAllowed(url) {
-  let regExp, index;
-  for (index = DISALLOWED_URL_REGEX.length - 1; index >= 0; index--) {
-    if (DISALLOWED_URL_REGEX[index].test(url)) {
-      return false;
-    }
-  }
-  for (index = ALLOWED_URL_PATTERNS.length - 1; index >= 0; index--) {
-    regExp = new RegExp('^' + ALLOWED_URL_PATTERNS[index].replace(/\*/g, '.*') + '$');
-    if (regExp.test(url)) {
-      return true;
-    }
-  }
-  return false;
+function setColorActionsVisibility(activeDiv) {
+  const show = activeDiv === divPickerHistory || activeDiv === divPalette;
+  document.querySelectorAll('.color-action').forEach((el) => {
+    el.classList.toggle('hidden', !show);
+  });
 }
 
-/**
- * Set visibility of color action buttons based on the given div element.
- *
- * @param {HTMLElement} div - The div element to check visibility against.
- */
-function setColorActionsVisibility(div) {
-  const colorActionBtns = document.querySelectorAll('.color-action');
-  if (div === divPickerHistory || div === divPalette) {
-    colorActionBtns.forEach(ele => ele.classList.remove('hidden'));
-  } else {
-    colorActionBtns.forEach(ele => ele.classList.add('hidden'));
-  }
-}
-
-/**
- * Show a specific div by removing the 'hidden' class and hiding all other main divs.
- */
 function showDiv(div) {
-  if (div===divDummy) {
-    divDummy.innerText = '';
+  if (div === divDummy) {
+    divDummy.replaceChildren();
   }
-  mainDivs.forEach(d => d.classList.add('hidden'));
+  mainDivs.forEach((d) => d.classList.add('hidden'));
   div.classList.remove('hidden');
   setColorActionsVisibility(div);
 }
 
-
-function isPaletteDivVisible(){
+function isPaletteVisible() {
   return !divPalette.classList.contains('hidden');
 }
 
-
-function isPickerHistoryDivVisible(){
+function isPickerHistoryVisible() {
   return !divPickerHistory.classList.contains('hidden');
 }
 
-
-function isPalleteOrPickerHistoryDivVisible(){
-  return isPaletteDivVisible() || isPickerHistoryDivVisible();
+function isPaletteOrPickerVisible() {
+  return isPaletteVisible() || isPickerHistoryVisible();
 }
 
-
-
-function convertHexToRGB(hex)  {
-  if (!hex.includes('#')) {
-    return hex;
+function updateDownloadLink(colors) {
+  if (!downLoadImgLink) {
+    return;
   }
-  hex = hex.replace(/^#/, '');
-  const length = hex.length;
-  const hasAlpha = (length === 8 || length === 4);
-
-  let [r, g, b, a] = extractColorsFromHex(hex, hasAlpha);
-  [r, g, b, a] = parseHexToRGB([r, g, b, a]);
-
-  return hasAlpha ? `rgba(${r}, ${g}, ${b}, ${a / 255})` : `rgb(${r}, ${g}, ${b})`;
+  if (!colors.length) {
+    downLoadImgLink.setAttribute('href', '#');
+    return;
+  }
+  downLoadImgLink.setAttribute('href', createColorImage(colors));
 }
 
-function extractColorsFromHex(hex, hasAlpha) {
-  return hasAlpha ?
-    [hex.substring(0, 2), hex.substring(2, 4), hex.substring(4, 6), hex.substring(6, 8)] :
-    [hex.substring(0, 2), hex.substring(2, 4), hex.substring(4, 6), 'FF'];
+function replayBounceAnimation(el) {
+  el.classList.remove('animate__animated', 'animate__bounce');
+  void el.offsetWidth;
+  el.classList.add('animate__animated', 'animate__bounce');
 }
 
-function parseHexToRGB(colorArray){
-  return colorArray.map(val => parseInt(val, 16));
+function renderFilteredPalette() {
+  const raw = grabbedData?.extractedColors || [];
+  const filtered = settings.visibleOnly ? raw.filter((item) => item.visible) : raw;
+  const unique = getUniqColors(filtered).sort((a, b) => a.sum - b.sum);
+
+  currentColors = unique;
+  renderColorsOnDiv(currentColors, divPalette);
+  replayBounceAnimation(divPalette);
+  updateDownloadLink(currentColors);
 }
 
+async function onGrabColorsButtonClicked() {
+  setStatusMessage('');
+  showDiv(divPalette);
 
+  try {
+    const result = await scrapColors(currentTab.id);
+    grabbedData = result || { cssCustomProperties: {}, extractedColors: [] };
+    renderFilteredPalette();
+  } catch (err) {
+    console.error('Color extraction failed:', err);
+    setStatusMessage('Could not extract colors from this page.', { isError: true });
+  }
+}
 
-function onRulerButtonClicked() {
-  const vis = toogleRulerVisibility(currentTab.id);
-  if (vis) {
+async function onRulerButtonClicked() {
+  const visible = await toggleRulerVisibility(currentTab.id);
+  if (visible) {
     showDiv(divRuler);
-    setLabelText("Ruler added.");
-
+    setStatusMessage('Ruler added.');
   } else {
     showDiv(divDummy);
-    setLabelText("Ruler removed.");
+    setStatusMessage('Ruler removed.');
   }
 }
 
-
+function syncDesignModeButton(mode) {
+  const isOn = mode === 'on';
+  btnToggleDesignMode.classList.toggle('editable', isOn);
+  btnToggleDesignMode.classList.toggle('not-editable', !isOn);
+  btnToggleDesignMode.setAttribute('aria-pressed', String(isOn));
+}
 
 async function onToggleDesignModeButtonClicked() {
   showDiv(divDummy);
-  toggleDesignMode(currentTab.id).then(res => {
-      setLabelText(`Design mode is ${res}`);
-      btnToggleDesignMode.classList.remove("not-editable");
-      btnToggleDesignMode.classList.remove("editable");
-      btnToggleDesignMode.classList.add(res === "on" ? "editable" : "not-editable");
-    });
+  const res = await toggleDesignMode(currentTab.id);
+  if (res) {
+    setStatusMessage(`Design mode is ${res}`);
+    syncDesignModeButton(res);
+  } else {
+    setStatusMessage('Could not toggle design mode on this page.', { isError: true });
+  }
 }
 
-
-/**
- * Handles the click event of the resizer button.
- *
- * Sets the maximum width and height for the div resizer based on the active display's work area.
- * Initializes the div resizer with the maximum width and height.
- * Shows the div resizer on the screen.
- */
 async function onResizerButtonClicked() {
-  let maxWidth = 10240;
-  let maxHeight = 4320;
-  if (displayInfo.length) {
-    for (const di of displayInfo) {
-      if (di.activeState === "active") {
-        maxWidth = di.workArea.width;
-        maxHeight = di.workArea.height;
-        break;
-      }
-    }
+  // Request optional system.display permission synchronously inside the click gesture
+  let permPromise;
+  try {
+    permPromise = chrome.permissions.request({ permissions: ['system.display'] });
+  } catch {
+    permPromise = Promise.resolve(false);
   }
-  initDivResizer(maxWidth, maxHeight);
+
+  const workArea = await getActiveDisplayWorkArea(permPromise);
+  initDivResizer(workArea.width, workArea.height);
   showDiv(divResizer);
 }
 
 async function onShowClearCacheButtonClicked() {
-  await prepareClearCachePanel();
+  await prepareClearCachePanel(currentTab?.url);
   showDiv(divClearCache);
 }
 
-async function onAboutButtonClicked() {
+function onAboutButtonClicked() {
   showDiv(divAbout);
 }
 
-
 async function onCleanerButtonClicked() {
   showDiv(divDummy);
+  setStatusMessage('Cleaning...', { animate: false });
   const count = await cleanPage(currentTab.id);
-  setLabelText(`Items removed: ${count}`);
+  setStatusMessage(`Items removed: ${count}`);
 }
 
-
-
-
-
 async function onShowCaptureScreenButtonClicked() {
-  const result = await chrome.storage.sync.get('capturing');
-  if (result?.capturing) {
-    Object.assign(capturingOptions, result.capturing);
+  try {
+    const result = await chrome.storage.sync.get('capturing');
+    if (result?.capturing) {
+      Object.assign(capturingOptions, result.capturing);
+    }
+  } catch (err) {
+    console.warn('Could not read capture options:', err);
   }
 
-  inputRemoveAds.checked = (capturingOptions.removeAds);
-  selectMaxHeight.value = capturingOptions.maxHeight;
+  inputRemoveAds.checked = Boolean(capturingOptions.removeAds);
+  selectMaxHeight.value = String(capturingOptions.maxHeight);
   selectFormat.value = capturingOptions.format;
-  selectQuality.value = capturingOptions.quality;
-  if (selectFormat.value==='png'){
-    inputQuality.classList.add('hidden');
-  } else {
-    inputQuality.classList.remove('hidden');
-  }
+  selectQuality.value = String(capturingOptions.quality);
+  inputQuality.classList.toggle('hidden', selectFormat.value === 'png');
 
   showDiv(divScreenCapture);
 }
 
 async function onCaptureScreenButtonClicked() {
   capturingOptions.removeAds = inputRemoveAds.checked;
-  capturingOptions.maxHeight = parseInt(selectMaxHeight.value);
+  capturingOptions.maxHeight = parseInt(selectMaxHeight.value, 10);
   capturingOptions.format = selectFormat.value;
-  capturingOptions.quality = parseInt(selectQuality.value);
-  await chrome.storage.sync.set({capturing: capturingOptions});
+  capturingOptions.quality = parseInt(selectQuality.value, 10);
+  await chrome.storage.sync.set({ capturing: capturingOptions });
 
-  if (capturingOptions.removeAds){
-    setLabelText(`Cleaning...`);
+  if (capturingOptions.removeAds) {
+    setStatusMessage('Cleaning...', { animate: false });
     const count = await cleanPage(currentTab.id);
-    setLabelText(`Items removed: ${count}`);
+    setStatusMessage(`Items removed: ${count}`, { animate: false });
   }
 
-  CaptureUtil.captureToFiles(currentTab, capturingOptions);
+  await CaptureUtil.captureToFiles(currentTab, capturingOptions);
 }
-
-
 
 async function onToggleThemeButtonClicked() {
-  data.currentTheme = data.currentTheme === "light" ? "dark" : "light";
-  updateHtmlDataThemeAttributeAndToggleIcon();
-  saveDataToSyncStorage();
+  settings.currentTheme = getEffectiveTheme() === 'light' ? 'dark' : 'light';
+  updateThemeUi();
+  await saveSettings();
 }
-
-
 
 async function onCopyValuesButtonClicked() {
-  if (!isPalleteOrPickerHistoryDivVisible()) {
+  if (!isPaletteOrPickerVisible()) {
     showDiv(divPalette);
   }
-  const colorArr = isPaletteDivVisible() ? currentColors : pickerHistory;
-  const buf = [];
-  for (const color of colorArr) {
-    buf.push(`${color.rgba}`);
+  const colorArr = isPaletteVisible() ? currentColors : pickerHistory;
+  const text = colorArr.map((color) => color.rgba).join('\n');
+  if (!text) {
+    setStatusMessage('No colors to copy.', { isError: true });
+    return;
   }
-  navigator.clipboard
-    .writeText(buf.join("\n"))
-    .then(() => setLabelText(`Data copied to clipboard.`));
+  await copyTextWithFeedback(text, 'Data copied to clipboard.');
 }
-
 
 async function onCopyCustomPropertiesClicked() {
-  const s = renderCSSCustomPropertyMap();
+  const cssText = renderCSSCustomPropertyMap();
   showDiv(divDummy);
-  divDummy.innerHTML = `
-    <div class="overflow-x-clip">
-      <pre>${s}</pre>
-    </div>
-    `;
-  if (s) {
-    navigator.clipboard
-      .writeText(s)
-      .then(() => setLabelText(`CSS color custom properties copied to clipboard.`));
+
+  if (cssText) {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'overflow-x-clip';
+    const pre = document.createElement('pre');
+    pre.textContent = cssText;
+    wrapper.appendChild(pre);
+    divDummy.replaceChildren(wrapper);
+
+    await copyTextWithFeedback(cssText, 'CSS color custom properties copied to clipboard.');
   } else {
-    setLabelText(`No CSS color custom properties found.`);
+    setStatusMessage('No CSS color custom properties found.');
   }
 }
-
-
 
 async function onCopyHtmlButtonClicked() {
-  if (!isPalleteOrPickerHistoryDivVisible()) {
+  if (!isPaletteOrPickerVisible()) {
     showDiv(divPalette);
   }
-  const box = isPaletteDivVisible() ? divPalette.innerHTML : divPickerHistory.innerHTML;
-  const html = `
-  <html lang="en" data-theme="light">
+  const colorArr = isPaletteVisible() ? currentColors : pickerHistory;
+  const cardsHtml = buildExportableColorsHtml(colorArr);
+  const customPropsHtml = escapeHtml(renderCSSCustomPropertyMap());
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
     <style>
-      html, body {
-          width: 600px;
-      }
-      .palette-div {
-          width: 600px;
-          display: grid;
-          grid-gap: 16px;
-          grid-template-columns: repeat(auto-fit, 100px);
-      }
-      .colored-div {
-          width: 70px;
-          height: 70px;
-          border: 1px solid #000;
-          border-radius: 2px;
-      }
+      html, body { width: 600px; }
+      .palette-div { width: 600px; display: grid; grid-gap: 16px; grid-template-columns: repeat(auto-fit, 100px); }
+      .colored-div { width: 70px; height: 70px; border: 1px solid #000; border-radius: 2px; }
     </style>
-    <body>
-      <div class="palette-div">
-        ${box}
-      </div>   
-      
-      <hr>
-      <pre>${renderCSSCustomPropertyMap()}</pre>
-    </body>
-  </html>
-  `;
+  </head>
+  <body>
+    <div class="palette-div">
+      ${cardsHtml}
+    </div>
+    <hr>
+    <pre>${customPropsHtml}</pre>
+  </body>
+</html>`;
 
-  navigator.clipboard
-    .write([new ClipboardItem({
-      "text/html": new Blob([html], {type: "text/html"})
-    })])
-    .then(() => setLabelText(`HTML copied to clipboard.`));
+  try {
+    await navigator.clipboard.write([
+      new ClipboardItem({
+        'text/html': new Blob([html], { type: 'text/html' }),
+        'text/plain': new Blob([html], { type: 'text/plain' })
+      })
+    ]);
+    setStatusMessage('HTML copied to clipboard.');
+  } catch (err) {
+    console.error('Failed to copy HTML:', err);
+    setStatusMessage('Could not copy HTML to clipboard.', { isError: true });
+  }
 }
-
-
 
 async function onCopyImageButtonClicked() {
-  if (!isPalleteOrPickerHistoryDivVisible()) {
+  if (!isPaletteOrPickerVisible()) {
     showDiv(divPalette);
   }
-  const colorArr = isPaletteDivVisible() ? currentColors : pickerHistory;
+  const colorArr = isPaletteVisible() ? currentColors : pickerHistory;
+  if (!colorArr.length) {
+    setStatusMessage('No colors to render as image.', { isError: true });
+    return;
+  }
+
   const canvas = createColorImageCanvas(colorArr);
-  // Copy canvas to blob
-  canvas.toBlob(blob => {
-    // Create ClipboardItem with blob and it's type, and add to an array
-    const data = [new ClipboardItem({[blob.type]: blob})];
-
-    // Write the data to the clipboard
-    navigator.clipboard
-      .write(data)
-      .then(() => setLabelText(`Image copied to clipboard.`));
-  });
+  try {
+    const blob = await new Promise((resolve, reject) => {
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Canvas encoding failed'))), 'image/png');
+    });
+    await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })]);
+    setStatusMessage('Image copied to clipboard.');
+  } catch (err) {
+    console.error('Failed to copy image:', err);
+    setStatusMessage('Could not copy image to clipboard.', { isError: true });
+  }
 }
-
-
 
 async function onEyeDropperButtonClicked() {
-  divPalette.classList.add("hidden");
-  const eyeDropper = new EyeDropper();
-  eyeDropper
-    .open()
-    .then((result) => {
-      showDiv(divPickerHistory);
-      const color = result.sRGBHex;
-      const alreadyPicked = pickerHistory.filter(c => c.hex === color).length;
-      if (!alreadyPicked) {
-        pickerHistory.push({hex: color, rgba: convertHexToRGB(color)});
-      }
+  if (typeof EyeDropper === 'undefined') {
+    setStatusMessage('EyeDropper API is not supported in this browser.', { isError: true });
+    return;
+  }
 
-      navigator.clipboard
-        .writeText(color)
-        .then(() => setLabelText(`${color} copied to clipboard.`));
+  showDiv(divPickerHistory);
+  renderColorsOnDiv(pickerHistory, divPickerHistory);
+  updateDownloadLink(pickerHistory);
 
-      divPickerHistory.innerHTML = renderColors(pickerHistory);
-      renderColorsOnDiv(pickerHistory, divPickerHistory);
-    })
-    .catch((e) => {
-      console.error(e);
-    });
-}
-
-
-
-function initListener() {
-  btnRescan.addEventListener("click", onGrabColorsButtonClicked);
-  btnRuler.addEventListener("click", onRulerButtonClicked);
-  btnToggleDesignMode.addEventListener("click", onToggleDesignModeButtonClicked);
-  btnResizer.addEventListener("click", onResizerButtonClicked);
-  btnShowClearCache.addEventListener("click", onShowClearCacheButtonClicked);
-  btnCleaner.addEventListener("click", onCleanerButtonClicked);
-  btnShowCaptureScreen.addEventListener("click", onShowCaptureScreenButtonClicked);
-  btnCaptureScreen.addEventListener("click", onCaptureScreenButtonClicked);
-
-  btnToggleTheme.addEventListener("click", onToggleThemeButtonClicked);
-  btnCopyValues.addEventListener("click", onCopyValuesButtonClicked);
-  btnCopyCustomProperties.addEventListener("click", onCopyCustomPropertiesClicked);
-  btnCopyHtml.addEventListener("click", onCopyHtmlButtonClicked);
-  btnCopyImage.addEventListener("click", onCopyImageButtonClicked);
-  btnEyeDropper.addEventListener("click", onEyeDropperButtonClicked);
-  btnAbout.addEventListener("click", onAboutButtonClicked);
-
-  document
-    .querySelectorAll('.activable')
-    .forEach(ele => {
-      ele.addEventListener("click", evt => {
-        document.querySelectorAll('.activable').forEach(
-          e => e.classList.remove('active')
-        );
-        ele.classList.add('active');
-      });
-    });
-
-  selectFormat.addEventListener("change", evt => {
-    if (selectFormat.value === "png") {
-      inputQuality.classList.add("hidden");
-    } else {
-      inputQuality.classList.remove("hidden");
+  try {
+    const eyeDropper = new EyeDropper();
+    const result = await eyeDropper.open();
+    const hex = result.sRGBHex.toLowerCase();
+    const alreadyPicked = pickerHistory.some((c) => c.hex?.toLowerCase() === hex);
+    if (!alreadyPicked) {
+      pickerHistory.push({ hex, rgba: convertHexToRGB(hex) });
+      await savePickerHistory();
     }
-  });
-}
 
-/**
- * Resizes the window based on the given element's data-width and data-height attributes.
- *
- * @param {Element} ele - The element containing the data-width and data-height attributes.
- * @returns {void}
- */
-function resizeWindow(ele) {
-  const width = parseInt(ele.getAttribute('data-width'));
-  const height = parseInt(ele.getAttribute('data-height'));
-  updateWindow(windowId, {width, height, top:0, left:0});
-}
-
-/**
- * Initializes the div resizer by generating the necessary HTML elements
- * and attaching event listeners for resizing the window.
- */
-function initDivResizer(maxWidth, maxHeight) {
-  const buf = [];
-  const found = windowSizes.filter((ws)=> (ws.height===maxHeight && ws===maxWidth)).length===1;
-  const sizes = found ?
-    windowSizes :
-    [...windowSizes, {width: maxWidth, height: maxHeight, label: 'Your screen'}];
-
-  for (const ws of sizes) {
-    if (ws.width <= maxWidth && ws.height <= maxHeight) {
-      buf.push(`
-    <div class="resolution-div" data-width="${ws.width}" data-height="${ws.height}">
-        <div class="resolution">${ws.width} × ${ws.height}</div>
-        <div class="label">${ws.label}</div>
-    </div>
-    `);
+    renderColorsOnDiv(pickerHistory, divPickerHistory);
+    updateDownloadLink(pickerHistory);
+    await copyTextWithFeedback(hex, `${hex} copied to clipboard.`);
+  } catch (err) {
+    if (err?.name !== 'AbortError') {
+      console.error('EyeDropper failed:', err);
+      setStatusMessage('Color picker cancelled or unavailable.', { isError: true });
     }
   }
-  divResizer.innerHTML = buf.join('');
-  divResizer
-    .querySelectorAll('.resolution-div')
-    .forEach(ele =>
-      ele.addEventListener('click', () => resizeWindow(ele))
-    );
-
-  chrome.windows.onBoundsChanged.addListener((win) => {
-    setLabelText(`Current size: ${win.width} × ${win.height}`, 'none');
-  });
 }
 
+async function resizeWindow(width, height) {
+  try {
+    await updateWindow(windowId, { width, height, top: 0, left: 0 });
+  } catch (err) {
+    console.error('Window resize failed:', err);
+    setStatusMessage('Could not resize window.', { isError: true });
+  }
+}
 
+function initDivResizer(maxWidth, maxHeight) {
+  const hasScreenSize = windowSizes.some((ws) => ws.height === maxHeight && ws.width === maxWidth);
+  const sizes = hasScreenSize
+    ? windowSizes
+    : [...windowSizes, { width: maxWidth, height: maxHeight, label: 'Your screen' }];
+
+  const fragment = document.createDocumentFragment();
+  for (const ws of sizes) {
+    if (ws.width <= maxWidth && ws.height <= maxHeight) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'resolution-div';
+      btn.setAttribute('aria-label', `Resize window to ${ws.width} by ${ws.height} (${ws.label})`);
+
+      const resEl = document.createElement('span');
+      resEl.className = 'resolution';
+      resEl.textContent = `${ws.width} \u00d7 ${ws.height}`;
+
+      const labelEl = document.createElement('span');
+      labelEl.className = 'label';
+      labelEl.textContent = ws.label;
+
+      btn.append(resEl, labelEl);
+      btn.addEventListener('click', () => resizeWindow(ws.width, ws.height));
+      fragment.appendChild(btn);
+    }
+  }
+
+  divResizer.replaceChildren(fragment);
+
+  if (!boundsListenerRegistered && chrome.windows?.onBoundsChanged) {
+    boundsListenerRegistered = true;
+    chrome.windows.onBoundsChanged.addListener((win) => {
+      if (win.id === windowId) {
+        setStatusMessage(`Current size: ${win.width} \u00d7 ${win.height}`, { animate: false });
+      }
+    });
+  }
+}
 
 export async function initRulerListener(tabId) {
   try {
-    return chrome.scripting.executeScript({
-      target: {tabId},
+    const results = await chrome.scripting.executeScript({
+      target: { tabId },
       files: ['js/inject/ruler-listener.js']
-
-    }).then((res) => {
-      return res[0].result;
     });
+    return results?.[0]?.result;
   } catch (err) {
-    console.error(`failed to execute script: ${err}`);
+    console.warn('Failed to initialize ruler listener:', err);
+    return false;
   }
 }
 
-function initDisplayMessageListener() {
-  chrome.runtime.onMessage
-    .addListener((message, sender, sendResponse) => {
-      if (message.displayInfo) {
-        displayInfo = message.displayInfo;
-        sendResponse(true);
-      }
+function detectBrowserClass() {
+  const brands = navigator.userAgentData?.brands || [];
+  if (brands.some((b) => /microsoft edge/i.test(b.brand)) || /\bEdg\//.test(navigator.userAgent)) {
+    document.body.classList.add('browser-edge');
+  } else {
+    document.body.classList.add('browser-chrome');
+  }
+}
+
+function initListeners() {
+  btnRescan.addEventListener('click', onGrabColorsButtonClicked);
+  btnRuler.addEventListener('click', onRulerButtonClicked);
+  btnToggleDesignMode.addEventListener('click', onToggleDesignModeButtonClicked);
+  btnResizer.addEventListener('click', onResizerButtonClicked);
+  btnShowClearCache.addEventListener('click', onShowClearCacheButtonClicked);
+  btnCleaner.addEventListener('click', onCleanerButtonClicked);
+  btnShowCaptureScreen.addEventListener('click', onShowCaptureScreenButtonClicked);
+  btnCaptureScreen.addEventListener('click', onCaptureScreenButtonClicked);
+  btnToggleTheme.addEventListener('click', onToggleThemeButtonClicked);
+  btnCopyValues.addEventListener('click', onCopyValuesButtonClicked);
+  btnCopyCustomProperties.addEventListener('click', onCopyCustomPropertiesClicked);
+  btnCopyHtml.addEventListener('click', onCopyHtmlButtonClicked);
+  btnCopyImage.addEventListener('click', onCopyImageButtonClicked);
+  btnEyeDropper.addEventListener('click', onEyeDropperButtonClicked);
+  btnAbout.addEventListener('click', onAboutButtonClicked);
+
+  document.querySelectorAll('.activable').forEach((ele) => {
+    ele.addEventListener('click', () => {
+      document.querySelectorAll('.activable').forEach((e) => e.classList.remove('active'));
+      ele.classList.add('active');
     });
-  chrome.runtime.sendMessage("requestDisplayInfo", () => {
-    // ignore
+  });
+
+  selectFormat.addEventListener('change', () => {
+    inputQuality.classList.toggle('hidden', selectFormat.value === 'png');
+  });
+
+  systemThemeMedia.addEventListener('change', () => {
+    if (!settings.currentTheme) {
+      updateThemeUi();
+    }
+  });
+
+  document.addEventListener('keydown', (evt) => {
+    if (evt.key === 'Escape') {
+      document.body.classList.add('tooltips-dismissed');
+    }
+  });
+  document.addEventListener('pointermove', () => {
+    document.body.classList.remove('tooltips-dismissed');
+  }, { passive: true });
+  document.addEventListener('focusin', () => {
+    document.body.classList.remove('tooltips-dismissed');
   });
 }
 
-/**
- * Executes the main logic of the application.
- * Retrieves the data from chrome storage and updates the UI accordingly.
- * Initializes the event listener and color grabbing functionality.
- *
- * @return {void}
- */
-async function go() {
+async function init() {
+  detectBrowserClass();
+
   try {
-
-    if (navigator?.userAgentData?.brands?.length) {
-      const bodyClass = navigator.userAgentData.brands[0].brand
-        .replace(/\s/g, '-')
-        .replace(/[aeiou]/gi, '')
-        .toLowerCase();
-      document.body.classList.add(bodyClass);
+    const stored = await chrome.storage.sync.get(['currentTheme', 'visibleOnly']);
+    if (stored?.currentTheme === 'light' || stored?.currentTheme === 'dark') {
+      settings.currentTheme = stored.currentTheme;
     }
+    if (typeof stored?.visibleOnly === 'boolean') {
+      settings.visibleOnly = stored.visibleOnly;
+    }
+  } catch (err) {
+    console.warn('Could not read synced settings:', err);
+  }
 
-    const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
-    if (!isUrlAllowed(tab.url)) {
-      divPalette.innerHTML = '';
-      divActions.innerHTML = '';
+  updateThemeUi();
+
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab || !isUrlAllowed(tab.url)) {
+      setStatusMessage('Oops! It seems that this page is not allowed to be analyzed.', { isError: true });
+      divPalette.replaceChildren();
+      divActions.classList.add('hidden');
       return;
     }
 
-    // normal Start:
     currentTab = tab;
-    divPalette.innerHTML = '';
-    currentWindow = await chrome.windows.getCurrent();
+    const currentWindow = await chrome.windows.getCurrent();
     windowId = currentWindow.id;
 
-    const result = await chrome.storage.sync.get();
-    if (result){
-      data = Object.assign(data, result);
-    }
+    await loadPickerHistory();
+    initListeners();
 
-    updateHtmlDataThemeAttributeAndToggleIcon();
-    onGrabColorsButtonClicked();
-    initListener();
-
-    initDisplayMessageListener();
-
-    await initRulerListener(currentTab.id);
-    await initRuler(currentTab.id);
-
-  } catch (e) {
-    divText.innerHTML = `<span class="ge-error-color">Oops! It seems that this page is not allowed to be analyzed.</span>`;
-    divPalette.innerHTML = e;
-    divActions.innerHTML = '';
+    await Promise.all([
+      onGrabColorsButtonClicked(),
+      (async () => {
+        await initRulerListener(currentTab.id);
+        await initRuler(currentTab.id);
+      })(),
+      (async () => {
+        const mode = await getDesignMode(currentTab.id);
+        syncDesignModeButton(mode);
+      })()
+    ]);
+  } catch (err) {
+    console.error('Popup initialization failed:', err);
+    setStatusMessage('Oops! It seems that this page is not allowed to be analyzed.', { isError: true });
+    divPalette.replaceChildren();
+    divActions.classList.add('hidden');
   }
 }
 
-// Go:
-go();
-
-
+init();

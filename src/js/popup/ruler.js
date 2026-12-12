@@ -1,72 +1,76 @@
-
-
 let rulerVisible = false;
 
-
 /**
- * Initializes the ruler for a specific tab.
+ * Synchronizes the ruler icon and active state with the tab's current ruler visibility.
  *
- * @param {number} tabId - The ID of the tab to initialize the ruler for.
- * @return {Promise} - A promise that resolves when the ruler is initialized.
+ * @param {number} tabId
+ * @returns {Promise<boolean>}
  */
-export function initRuler(tabId) {
-  chrome.tabs.sendMessage(tabId, "requestRulerInfo").then((visible) => {
-    rulerVisible = visible;
-    syncRulerIcon(visible);
-  });
-}
-
-/**
- * Toggles the visibility of the ruler.
- *
- * @return {undefined}
- */
-export function toogleRulerVisibility(tabId) {
-  rulerVisible = !rulerVisible;
-  showRuler(rulerVisible, tabId);
-  return rulerVisible;
-}
-
-/**
- * Synchronizes the visibility of the ruler icon.
- *
- * @param {boolean} rulerVisible - Determines whether the ruler icon should be visible or hidden.
- * @return {void}
- */
-function syncRulerIcon(rulerVisible) {
-  if (rulerVisible){
-    document.querySelector('.rule-hidden-stroke-path').classList.remove('hidden');
-  } else {
-    document.querySelector('.rule-hidden-stroke-path').classList.add('hidden');
+export async function initRuler(tabId) {
+  try {
+    const visible = await chrome.tabs.sendMessage(tabId, 'requestRulerInfo');
+    rulerVisible = Boolean(visible);
+    syncRulerIcon(rulerVisible);
+    return rulerVisible;
+  } catch (err) {
+    console.warn('Could not query ruler state:', err);
+    rulerVisible = false;
+    syncRulerIcon(false);
+    return false;
   }
 }
 
 /**
- * Enables or disables the display of a ruler.
+ * Toggles the visibility of the page ruler overlay.
  *
- * @param {boolean} show - A boolean value indicating whether to show the ruler or not.
- * @param tabId
- *
- * @return {undefined}
+ * @param {number} tabId
+ * @returns {Promise<boolean>}
  */
-function showRuler(show, tabId) {
-  syncRulerIcon(show);
+export async function toggleRulerVisibility(tabId) {
+  const nextVisible = !rulerVisible;
+  const ok = await showRuler(nextVisible, tabId);
+  if (ok) {
+    rulerVisible = nextVisible;
+  }
+  syncRulerIcon(rulerVisible);
+  return rulerVisible;
+}
 
+/**
+ * Synchronizes the strikethrough path on the ruler toolbar icon.
+ *
+ * @param {boolean} active
+ */
+function syncRulerIcon(active) {
+  const path = document.querySelector('.rule-hidden-stroke-path');
+  if (path) {
+    path.classList.toggle('hidden', !active);
+  }
+  const btn = document.querySelector('.ruler-btn');
+  if (btn) {
+    btn.setAttribute('aria-pressed', String(active));
+  }
+}
+
+/**
+ * Injects (if needed) and enables/disables the ruler overlay in the target tab.
+ *
+ * @param {boolean} show
+ * @param {number} tabId
+ * @returns {Promise<boolean>}
+ */
+async function showRuler(show, tabId) {
   try {
     if (show) {
-      chrome.scripting.executeScript({
-        target: {tabId},
-        files: [
-          'js/inject/ruler.js'
-        ],
-      }).then(() => {
-        chrome.tabs.sendMessage(tabId, {type: 'ENABLE', value: true});
-      })
-
-    } else {
-      chrome.tabs.sendMessage(tabId, {type: 'ENABLE', value: false});
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        files: ['js/inject/ruler.js']
+      });
     }
-  } catch (err){
-    console.error(err);
+    await chrome.tabs.sendMessage(tabId, { type: 'ENABLE', value: show });
+    return true;
+  } catch (err) {
+    console.error('Failed to toggle ruler:', err);
+    return false;
   }
 }
