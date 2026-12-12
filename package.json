@@ -1,0 +1,12 @@
+{
+  "name": "extract-colors-extension",
+  "version": "1.2.0",
+  "type": "module",
+  "description": "Extract Colors DevTool is a developer tool designed to extract color palettes, inspect CSS custom properties, and assist front-end workflows on any webpage.",
+  "scripts": {
+    "build": "rm -f publish/extract-colors-extension.zip && (cd src && zip -r ../publish/extract-colors-extension.zip .)",
+    "test": "node --test test/*.test.js"
+  },
+  "license": "MIT",
+  "author": "GUI Expert GmbH <info@gui.expert>"
+}
