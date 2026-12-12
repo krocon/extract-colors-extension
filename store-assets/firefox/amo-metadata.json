@@ -1,0 +1,20 @@
+{
+  "categories": {
+    "firefox": ["web-development"]
+  },
+  "summary": {
+    "en-US": "Extract color palettes, inspect CSS custom properties, measure layouts and capture full-page screenshots of webpages."
+  },
+  "homepage": {
+    "en-US": "https://github.com/krocon/extract-colors-extension"
+  },
+  "support_url": {
+    "en-US": "https://github.com/krocon/extract-colors-extension/issues"
+  },
+  "version": {
+    "license": "MIT",
+    "release_notes": {
+      "en-US": "First Firefox release. Extract colors and CSS custom properties, export palettes, ruler, window resizer, full-page screenshots, clean page, design mode and clear cache."
+    }
+  }
+}

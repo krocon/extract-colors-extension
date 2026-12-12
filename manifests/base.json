@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "Extract Colors DevTool",
+  "description": "Extract color palettes, inspect CSS custom properties, pick colors, measure layouts and capture full-page screenshots of webpages.",
+  "version": "0.0.0",
+  "permissions": [
+    "storage",
+    "activeTab",
+    "scripting"
+  ],
+  "optional_permissions": [
+    "browsingData"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Extract Colors DevTool",
+    "default_icon": {
+      "16": "icon/logo-16.png",
+      "48": "icon/logo-48.png",
+      "128": "icon/logo-128.png"
+    }
+  },
+  "icons": {
+    "16": "icon/logo-16.png",
+    "48": "icon/logo-48.png",
+    "128": "icon/logo-128.png"
+  }
+}

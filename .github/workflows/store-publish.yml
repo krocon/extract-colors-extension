@@ -1,0 +1,96 @@
+name: Store publishing
+
+# Manual only. Builds the packages from an existing release tag and hands them to the stores.
+# Every store job checks its own secrets first and skips with "manual_action_required" if they
+# are missing. Nothing is ever published to a store by a normal push or by the Release workflow.
+#
+# Secrets live in the GitHub environment "store-publishing". Add required reviewers to that
+# environment to get an extra approval step before any store job runs.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v1.3.0)'
+        required: true
+        type: string
+      mode:
+        description: 'upload = draft upload only; submit = submit for review (stores publish after approval)'
+        required: true
+        default: upload
+        type: choice
+        options: [upload, submit]
+      stores:
+        description: 'Comma-separated list: firefox,chrome,edge,opera'
+        required: true
+        default: firefox,chrome,edge,opera
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-publish
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Select stores
+    runs-on: ubuntu-latest
+    outputs:
+      stores: ${{ steps.select.outputs.stores }}
+    steps:
+      - id: select
+        env:
+          STORES: ${{ inputs.stores }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Invalid tag $TAG"; exit 1; }
+          json=$(echo "$STORES" | tr ',' '\n' | tr -d ' ' | grep -E '^(firefox|chrome|edge|opera)$' | sort -u | jq -R . | jq -sc .)
+          [ "$json" != "[]" ] || { echo "::error::No valid store selected"; exit 1; }
+          echo "stores=$json" >> "$GITHUB_OUTPUT"
+
+  store:
+    name: ${{ matrix.store }}
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: store-publishing
+    strategy:
+      fail-fast: false
+      matrix:
+        store: ${{ fromJSON(needs.plan.outputs.stores) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+
+      - name: Build and verify package
+        env:
+          TAG: ${{ inputs.tag }}
+          STORE: ${{ matrix.store }}
+        run: npm run package -- "$STORE" --tag "$TAG"
+
+      - name: Upload / submit
+        env:
+          STORE: ${{ matrix.store }}
+          STORE_MODE: ${{ inputs.mode }}
+          AMO_JWT_ISSUER: ${{ matrix.store == 'firefox' && secrets.AMO_JWT_ISSUER || '' }}
+          AMO_JWT_SECRET: ${{ matrix.store == 'firefox' && secrets.AMO_JWT_SECRET || '' }}
+          CWS_CLIENT_ID: ${{ matrix.store == 'chrome' && secrets.CWS_CLIENT_ID || '' }}
+          CWS_CLIENT_SECRET: ${{ matrix.store == 'chrome' && secrets.CWS_CLIENT_SECRET || '' }}
+          CWS_REFRESH_TOKEN: ${{ matrix.store == 'chrome' && secrets.CWS_REFRESH_TOKEN || '' }}
+          CWS_PUBLISHER_ID: ${{ matrix.store == 'chrome' && vars.CWS_PUBLISHER_ID || '' }}
+          CWS_EXTENSION_ID: ${{ matrix.store == 'chrome' && vars.CWS_EXTENSION_ID || '' }}
+          EDGE_CLIENT_ID: ${{ matrix.store == 'edge' && secrets.EDGE_CLIENT_ID || '' }}
+          EDGE_API_KEY: ${{ matrix.store == 'edge' && secrets.EDGE_API_KEY || '' }}
+          EDGE_PRODUCT_ID: ${{ matrix.store == 'edge' && vars.EDGE_PRODUCT_ID || '' }}
+        run: node "scripts/store/$STORE.mjs"

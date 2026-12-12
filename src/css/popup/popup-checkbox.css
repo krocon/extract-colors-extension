@@ -1,0 +1,29 @@
+/* Native brand-consistent checkboxes using accent-color and full keyboard accessibility */
+.checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+  font-size: 13px;
+  min-height: 24px;
+}
+
+.checkbox-label input[type="checkbox"] {
+  appearance: auto;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--ge-btn-border);
+  flex-shrink: 0;
+}
+
+.checkbox-label.is-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.checkbox-label.is-disabled input[type="checkbox"] {
+  cursor: not-allowed;
+}

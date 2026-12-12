@@ -1,0 +1,10 @@
+/node_modules/
+/dist/
+/artifacts/
+/publish/*.zip
+/web-ext-artifacts/
+/.idea/
+.DS_Store
+.env
+.env.*
+*.pem
