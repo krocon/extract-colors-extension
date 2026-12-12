@@ -1,6 +1,10 @@
-/package-lock.json
 /node_modules/
-/dist/extract-colors-extension.zip
-/publish/extract-colors-extension.zip
+/dist/
+/artifacts/
+/publish/*.zip
+/web-ext-artifacts/
 /.idea/
-/.idea/
+.DS_Store
+.env
+.env.*
+*.pem

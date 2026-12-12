@@ -1,4 +1,5 @@
 import { setStatusMessage } from './utils.js';
+import { buildBrowsingDataRemoval, detectBrowser } from '../shared/platform.js';
 
 const STORAGE_KEY = 'clearCache';
 
@@ -244,12 +245,21 @@ async function executeClear(permissionPromise) {
     const rangeMs = TIME_RANGES_MS[rangeKey] ?? TIME_RANGES_MS['1h'];
     const since = rangeMs === 0 ? 0 : Date.now() - rangeMs;
 
-    const removalOptions = { since };
-    if (siteOnly && currentSiteOrigin) {
-      removalOptions.origins = [currentSiteOrigin];
+    const { options: removalOptions, dataTypes, skipped } = buildBrowsingDataRemoval({
+      since,
+      origin: siteOnly ? currentSiteOrigin : null,
+      dataTypes: selected,
+      browser: detectBrowser()
+    });
+    if (!Object.keys(dataTypes).length) {
+      setStatusMessage('The selected data types cannot be cleared per site in this browser.', { isError: true });
+      return;
     }
 
-    await chrome.browsingData.remove(removalOptions, selected);
+    await chrome.browsingData.remove(removalOptions, dataTypes);
+    if (skipped.length) {
+      console.info('Not supported per site in this browser, skipped:', skipped);
+    }
     await chrome.storage.sync.set({ [STORAGE_KEY]: { ...dataToRemove } });
 
     setStatusMessage(

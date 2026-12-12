@@ -3,7 +3,9 @@ const ALLOWED_PROTOCOLS = new Set(['http:', 'https:', 'ftp:', 'file:']);
 const DISALLOWED_HOST_PATTERNS = [
   /^chrome\.google\.com$/i,
   /^chromewebstore\.google\.com$/i,
-  /^microsoftedge\.microsoft\.com$/i
+  /^microsoftedge\.microsoft\.com$/i,
+  /^addons\.mozilla\.org$/i,
+  /^addons\.opera\.com$/i
 ];
 
 /**

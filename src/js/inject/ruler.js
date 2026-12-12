@@ -321,7 +321,6 @@ if (!window.__extractColorsRulerLoaded) {
   let scrollY = window.scrollY;
   let clickedOnTopRuler = false;
   let clickedOnLeftRuler = false;
-  let mouseDown = false;
   let targetElement = null;
   let prevBodyUserSelect = null;
 
@@ -416,7 +415,6 @@ if (!window.__extractColorsRulerLoaded) {
       targetElement = lineEl;
       clickedOnLeftRuler = true;
       clickedOnTopRuler = false;
-      mouseDown = true;
     });
 
     createLineMarker(lineEl, 'X', x + FREELINE_SIZE / 2);
@@ -434,7 +432,6 @@ if (!window.__extractColorsRulerLoaded) {
       targetElement = lineEl;
       clickedOnTopRuler = true;
       clickedOnLeftRuler = false;
-      mouseDown = true;
     });
 
     createLineMarker(lineEl, 'Y', y + FREELINE_SIZE / 2);
@@ -480,7 +477,6 @@ if (!window.__extractColorsRulerLoaded) {
       return;
     }
     saveMousePosition(evt);
-    mouseDown = true;
 
     if (evt.clientY <= RULER_SIZE) {
       evt.preventDefault();
@@ -525,7 +521,6 @@ if (!window.__extractColorsRulerLoaded) {
   function resetDragState() {
     clickedOnTopRuler = false;
     clickedOnLeftRuler = false;
-    mouseDown = false;
     targetElement = null;
     if (prevBodyUserSelect !== null) {
       document.body.style.userSelect = prevBodyUserSelect;

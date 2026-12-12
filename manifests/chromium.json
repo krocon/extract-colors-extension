@@ -1,0 +1,7 @@
+{
+  "$comment": "Overrides for Chrome, Microsoft Edge and Opera. Arrays are appended to base.json.",
+  "minimum_chrome_version": "102",
+  "optional_permissions": [
+    "system.display"
+  ]
+}

@@ -1,0 +1,85 @@
+name: Release
+
+# Creates a GitHub Release for a version tag (vX.Y.Z) with all browser packages.
+# This does NOT publish anything to a browser store. Use the "Store publishing" workflow for that.
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: Quality checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+
+  package:
+    name: Build and package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Package (checks that tag, package.json and manifests agree)
+        run: npm run package -- --tag "$GITHUB_REF_NAME"
+      - run: npm run verify
+      - name: Extract release notes from CHANGELOG.md
+        run: node scripts/release-notes.mjs "${GITHUB_REF_NAME#v}" > artifacts/RELEASE_NOTES.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-artifacts
+          path: artifacts/
+          if-no-files-found: error
+
+  release:
+    name: GitHub Release
+    needs: [quality, package]
+    # Packages must exist. If quality checks failed, the release is created as a draft pre-release.
+    if: ${{ always() && needs.package.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-artifacts
+          path: artifacts
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUALITY: ${{ needs.quality.result }}
+        run: |
+          flags=(--verify-tag --title "Extract Colors $GITHUB_REF_NAME" --notes-file artifacts/RELEASE_NOTES.md)
+          if [ "$QUALITY" != "success" ]; then
+            echo "::warning::Quality checks did not pass ($QUALITY). Creating a draft pre-release."
+            flags+=(--draft --prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${flags[@]}" \
+            artifacts/*.zip artifacts/checksums.txt artifacts/build-manifest.json
+          {
+            echo "### GitHub Release $GITHUB_REF_NAME"
+            echo "Quality checks: $QUALITY"
+            echo
+            echo "Store status for all stores: \`built\` (nothing was uploaded to any store)."
+          } >> "$GITHUB_STEP_SUMMARY"

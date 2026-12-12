@@ -19,6 +19,7 @@ import {
   isUrlAllowed,
   setStatusMessage
 } from './utils.js';
+import { capabilities, detectBrowser } from '../shared/platform.js';
 
 // Main tool buttons
 const btnRescan = document.querySelector('.rescan-btn');
@@ -425,7 +426,7 @@ async function onCopyImageButtonClicked() {
 }
 
 async function onEyeDropperButtonClicked() {
-  if (typeof EyeDropper === 'undefined') {
+  if (!capabilities.eyeDropper) {
     setStatusMessage('EyeDropper API is not supported in this browser.', { isError: true });
     return;
   }
@@ -518,11 +519,9 @@ export async function initRulerListener(tabId) {
 }
 
 function detectBrowserClass() {
-  const brands = navigator.userAgentData?.brands || [];
-  if (brands.some((b) => /microsoft edge/i.test(b.brand)) || /\bEdg\//.test(navigator.userAgent)) {
-    document.body.classList.add('browser-edge');
-  } else {
-    document.body.classList.add('browser-chrome');
+  document.body.classList.add(`browser-${detectBrowser()}`);
+  if (!capabilities.eyeDropper) {
+    btnEyeDropper.classList.add('hidden');
   }
 }
 
