@@ -35,6 +35,8 @@ export async function launchWithExtension(html, { viewport = { width: 1280, heig
     headless: true,
     viewport,
     colorScheme,
+    // Full Chromium in new headless mode; the headless shell cannot load extensions.
+    channel: process.env.CHROMIUM_PATH ? undefined : 'chromium',
     executablePath: process.env.CHROMIUM_PATH || undefined,
     args: [`--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`]
   });
